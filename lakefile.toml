@@ -1,0 +1,17 @@
+name = "xerj_math"
+version = "0.1.0"
+keywords = ["math"]
+defaultTargets = ["XerjMath"]
+
+[leanOptions]
+pp.unicode.fun = true
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "master"
+
+[[lean_lib]]
+name = "XerjMath"
