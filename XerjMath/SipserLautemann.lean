@@ -1,255 +1,261 @@
+/-
+Copyright (c) 2026 Xerj Math. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+-/
 module
 
-public import Mathlib.Algebra.BigOperators.Fin
-public import Mathlib.Data.Fintype.Pi
 public import Mathlib.Data.ZMod.Basic
-public import Mathlib.Tactic
+public import Mathlib.Algebra.Order.Field.Basic
+
+import Mathlib.Tactic.FieldSimp
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.Positivity
+import Mathlib.Tactic.Ring
 
 /-!
-# Sipser–Lautemann Theorem (`BPP ⊆ Σ₂^P ∩ Π₂^P`)
+# Sipser-Lautemann Theorem
 
-This file formalizes the **Sipser–Lautemann theorem** (1983):
-any bounded-error probabilistic polynomial-time language `L` lies in `Σ₂^P ∩ Π₂^P`.
+This file formalizes the Sipser-Lautemann theorem (Q7525845), showing that
+`BPP ⊆ Σ₂^P ∩ Π₂^P` via Lautemann's covering lemma on the Boolean hypercube
+`Fin m → ZMod 2`.
 
-## Main results
+## Main Results
 
-- `SipserLautemann.large_set_covering`: if `A : Finset (Fin m → ZMod 2)` satisfies
-  `2 ^ m * (Aᶜ.card) ^ k < (2 ^ m) ^ k`, then there exist `k` shift vectors
-  `s : Fin k → (Fin m → ZMod 2)` whose translates cover the entire space:
-  `∀ r, ∃ i, r + s i ∈ A`.
-- `SipserLautemann.small_set_noncovering`: if `k * A.card < 2 ^ m`, then no `k` shift
-  vectors can cover the entire space: `∀ s : Fin k → (Fin m → ZMod 2), ∃ r, ∀ i, r + s i ∉ A`.
-- `SipserLautemann.sipser_lautemann_sigma2`: `Σ₂` characterization
-  `L x ↔ ∃ s : Fin k → (Fin m → ZMod 2), ∀ r, ∃ i, M x (r + s i) = true`.
-- `SipserLautemann.sipser_lautemann_pi2`: dual `Π₂` characterization
-  `L x ↔ ∀ s : Fin k → (Fin m → ZMod 2), ∃ r, ∀ i, M x (r + s i) = true`.
-- `SipserLautemann.sipser_lautemann`: combined `BPP ⊆ Σ₂ ∩ Π₂` theorem, including the
-  concrete amplified-error version with `k = m + 1` and error bound `err * (2 * (m + 1)) ≤ 2 ^ m`.
+* `SipserLautemann.lautemann_covering`: if `A : Finset (Fin m → ZMod 2)` satisfies
+  `((2 ^ m - A.card : ℚ) / 2 ^ m) ^ k * 2 ^ m < 1`, then there exists `t : Fin k → (Fin m → ZMod 2)`
+  such that `∀ r, ∃ i, r + t i ∈ A`.
+* `SipserLautemann.lautemann_soundness`: if `k * A.card < 2 ^ m`, then no `k`-tuple of
+  translates of `A` covers `Fin m → ZMod 2`.
+* `SipserLautemann.sipser_lautemann_sigma2`: `∃∀` (`Σ₂`) characterization of a `BPP` language.
+* `SipserLautemann.sipser_lautemann_pi2`: `∀∃` (`Π₂`) characterization of a `BPP` language.
+* `SipserLautemann.sipser_lautemann`: combined `Σ₂ ∩ Π₂` characterization.
 -/
 
 public section
 
 namespace SipserLautemann
 
-/-- The cardinality of `Fin m → ZMod 2` is `2 ^ m`. -/
-lemma card_vec (m : ℕ) : Fintype.card (Fin m → ZMod 2) = 2 ^ m := by
-  simp [ZMod.card]
+open Finset
 
-/-- For a fixed `r : Fin m → ZMod 2` and `A : Finset (Fin m → ZMod 2)`, the set of
-shift tuples `s : Fin k → (Fin m → ZMod 2)` that fail to cover `r` (i.e. `∀ i, r + s i ∉ A`)
-has cardinality `(Aᶜ.card) ^ k`. -/
-lemma card_uncovered_shifts {m k : ℕ} (A : Finset (Fin m → ZMod 2)) (r : Fin m → ZMod 2) :
-    (Finset.univ.filter fun s : Fin k → (Fin m → ZMod 2) => ∀ i, r + s i ∉ A).card =
-      (Aᶜ.card) ^ k := by
-  let e : (Fin m → ZMod 2) ≃ (Fin m → ZMod 2) := Equiv.addLeft r
-  have hbij : (Finset.univ.filter fun s : Fin k → (Fin m → ZMod 2) => ∀ i, r + s i ∉ A) =
-      (Fintype.piFinset fun _ : Fin k => Aᶜ.map e.symm.toEmbedding) := by
-    ext s
-    simp only [Finset.mem_filter, Finset.mem_univ, true_and, Fintype.mem_piFinset,
-      Finset.mem_map, Equiv.coe_toEmbedding, Finset.mem_compl]
-    constructor
-    · intro hs i
-      refine ⟨r + s i, hs i, ?_⟩
-      simp [e]
-    · intro hs i
-      obtain ⟨y, hy, hy_eq⟩ := hs i
-      have h1 : s i = y - r := by
-        rw [← hy_eq]
-        simp [e]
-        abel
-      rw [show r + s i = y by rw [h1]; abel]
-      exact hy
-  rw [hbij, Fintype.card_piFinset]
-  simp [Finset.card_map]
+section Helpers
 
-/-- **Sipser–Lautemann Large-Set Covering Lemma**:
-if `A ⊆ (Fin m → ZMod 2)` has complement small enough that `2 ^ m * (Aᶜ.card) ^ k < (2 ^ m) ^ k`,
-then there exist `k` shifts `s : Fin k → (Fin m → ZMod 2)` covering the entire space:
-`∀ r, ∃ i, r + s i ∈ A`. -/
-theorem large_set_covering {m k : ℕ} (A : Finset (Fin m → ZMod 2))
-    (hcard : 2 ^ m * (Aᶜ.card) ^ k < (2 ^ m) ^ k) :
-    ∃ s : Fin k → (Fin m → ZMod 2), ∀ r : Fin m → ZMod 2, ∃ i : Fin k, r + s i ∈ A := by
-  let bad : Finset (Fin k → (Fin m → ZMod 2)) :=
-    Finset.univ.biUnion fun r => Finset.univ.filter fun s => ∀ i, r + s i ∉ A
-  have hbad_lt : bad.card < (Finset.univ : Finset (Fin k → (Fin m → ZMod 2))).card := by
-    calc bad.card
-        ≤ ∑ r : Fin m → ZMod 2,
-            (Finset.univ.filter fun s : Fin k → (Fin m → ZMod 2) => ∀ i, r + s i ∉ A).card :=
-          Finset.card_biUnion_le
-      _ = ∑ _r : Fin m → ZMod 2, (Aᶜ.card) ^ k := by
-          refine Finset.sum_congr rfl fun r _ => card_uncovered_shifts A r
-      _ = 2 ^ m * (Aᶜ.card) ^ k := by
-          rw [Finset.sum_const, Finset.card_univ, card_vec, smul_eq_mul]
-      _ < (2 ^ m) ^ k := hcard
-      _ = (Finset.univ : Finset (Fin k → (Fin m → ZMod 2))).card := by
-          rw [Finset.card_univ, Fintype.card_fun, card_vec, Fintype.card_fin]
-  obtain ⟨s, _, hs⟩ := Finset.exists_mem_notMem_of_card_lt_card hbad_lt
-  refine ⟨s, fun r => ?_⟩
-  by_contra hnot
-  push Not at hnot
-  apply hs
-  simp only [bad, Finset.mem_biUnion, Finset.mem_univ, Finset.mem_filter, true_and]
-  exact ⟨r, hnot⟩
+private lemma card_hypercube (m : ℕ) :
+    Fintype.card (Fin m → ZMod 2) = 2 ^ m := by
+  simp [ZMod.card, Fintype.card_fin]
 
-/-- **Sipser–Lautemann Small-Set Non-Covering Lemma**:
-if `k * A.card < 2 ^ m`, then NO `k` shifts `s : Fin k → (Fin m → ZMod 2)` can cover
-the entire space: `∀ s, ∃ r, ∀ i, r + s i ∉ A`. -/
-theorem small_set_noncovering {m k : ℕ} (A : Finset (Fin m → ZMod 2))
-    (hcard : k * A.card < 2 ^ m) :
-    ∀ s : Fin k → (Fin m → ZMod 2), ∃ r : Fin m → ZMod 2, ∀ i : Fin k, r + s i ∉ A := by
-  intro s
-  let covered : Finset (Fin m → ZMod 2) :=
-    Finset.univ.biUnion fun i : Fin k => A.map (Equiv.addRight (-s i)).toEmbedding
-  have hcov_lt : covered.card < (Finset.univ : Finset (Fin m → ZMod 2)).card := by
-    calc covered.card
-        ≤ ∑ i : Fin k, (A.map (Equiv.addRight (-s i)).toEmbedding).card :=
-          Finset.card_biUnion_le
-      _ = ∑ _i : Fin k, A.card := by
-          refine Finset.sum_congr rfl fun i _ => Finset.card_map _
-      _ = k * A.card := by
-          rw [Finset.sum_const, Finset.card_univ, Fintype.card_fin, smul_eq_mul]
-      _ < 2 ^ m := hcard
-      _ = (Finset.univ : Finset (Fin m → ZMod 2)).card := by
-          rw [Finset.card_univ, card_vec]
-  obtain ⟨r, _, hr⟩ := Finset.exists_mem_notMem_of_card_lt_card hcov_lt
-  refine ⟨r, fun i hmem => hr ?_⟩
-  simp only [covered, Finset.mem_biUnion, Finset.mem_univ, Finset.mem_map,
-    Equiv.coe_toEmbedding, Equiv.coe_addRight, true_and]
-  exact ⟨i, r + s i, hmem, by simp⟩
+private lemma card_bad_tuples {m k : ℕ} (A : Finset (Fin m → ZMod 2)) (r : Fin m → ZMod 2) :
+    (Finset.univ.filter (fun t : Fin k → (Fin m → ZMod 2) => ∀ i, r + t i ∉ A)).card =
+      (2 ^ m - A.card) ^ k := by
+  let e : (Fin k → (Fin m → ZMod 2)) ≃ (Fin k → (Fin m → ZMod 2)) :=
+    { toFun := fun t i => r + t i
+      invFun := fun u i => u i - r
+      left_inv := fun t => by ext i; simp
+      right_inv := fun u => by ext i; simp }
+  have hbij : (Finset.univ.filter (fun t : Fin k → (Fin m → ZMod 2) => ∀ i, r + t i ∉ A)).card =
+      (Finset.univ.filter (fun u : Fin k → (Fin m → ZMod 2) => ∀ i, u i ∈ Aᶜ)).card := by
+    refine Finset.card_bij (fun t _ => e t) ?_ ?_ ?_
+    · intro t ht
+      rw [Finset.mem_filter] at ht ⊢
+      exact ⟨Finset.mem_univ _, fun i => Finset.mem_compl.mpr (ht.2 i)⟩
+    · intro t₁ _ t₂ _ h
+      exact e.injective h
+    · intro u hu
+      rw [Finset.mem_filter] at hu
+      refine ⟨e.symm u, Finset.mem_filter.mpr ⟨Finset.mem_univ _, fun i => ?_⟩, e.apply_symm_apply u⟩
+      have hi := Finset.mem_compl.mp (hu.2 i)
+      simpa [e] using hi
+  rw [hbij]
+  have hpi : Finset.univ.filter (fun u : Fin k → (Fin m → ZMod 2) => ∀ i, u i ∈ Aᶜ) =
+      Fintype.piFinset (fun _ : Fin k => Aᶜ) := by
+    ext u
+    simp [Fintype.mem_piFinset]
+  rw [hpi, Fintype.card_piFinset, Finset.prod_const, Finset.card_fin, Finset.card_compl,
+    card_hypercube]
 
-/-- **Sipser–Lautemann `Σ₂` characterization**:
-if a randomized decider `M : X → (Fin m → ZMod 2) → Bool` has acceptance set `A x`
-satisfying `2 ^ m * ((A x)ᶜ.card) ^ k < (2 ^ m) ^ k` when `L x` and `k * (A x).card < 2 ^ m`
-when `¬ L x`, then `L x ↔ ∃ s : Fin k → (Fin m → ZMod 2), ∀ r, ∃ i, M x (r + s i) = true`. -/
-theorem sipser_lautemann_sigma2 {X : Type*} {m k : ℕ} (L : X → Prop)
-    (M : X → (Fin m → ZMod 2) → Bool)
-    (h_yes : ∀ x, L x →
-      2 ^ m * ((Finset.univ.filter fun r => M x r = true)ᶜ.card) ^ k < (2 ^ m) ^ k)
-    (h_no : ∀ x, ¬L x →
-      k * (Finset.univ.filter fun r => M x r = true).card < 2 ^ m) :
-    ∀ x, L x ↔ ∃ s : Fin k → (Fin m → ZMod 2), ∀ r : Fin m → ZMod 2,
-      ∃ i : Fin k, M x (r + s i) = true := by
+end Helpers
+
+/-- **Lautemann's Covering Lemma** (Q7525845): if `A : Finset (Fin m → ZMod 2)` satisfies
+`((2 ^ m - A.card : ℚ) / 2 ^ m) ^ k * 2 ^ m < 1`, then there exists a `k`-tuple of shifts
+`t : Fin k → (Fin m → ZMod 2)` such that `∀ r, ∃ i, r + t i ∈ A`. -/
+public theorem lautemann_covering {m k : ℕ} (A : Finset (Fin m → ZMod 2))
+    (hcov : ((2 ^ m - A.card : ℚ) / (2 ^ m : ℚ)) ^ k * (2 ^ m : ℚ) < 1) :
+    ∃ t : Fin k → (Fin m → ZMod 2), ∀ r : Fin m → ZMod 2, ∃ i : Fin k, r + t i ∈ A := by
+  by_contra hno
+  push Not at hno
+  have huniv : (Finset.univ : Finset (Fin k → (Fin m → ZMod 2))) ⊆
+      Finset.univ.biUnion (fun r : Fin m → ZMod 2 =>
+        Finset.univ.filter (fun t : Fin k → (Fin m → ZMod 2) => ∀ i, r + t i ∉ A)) := by
+    intro t _
+    obtain ⟨r, hr⟩ := hno t
+    exact Finset.mem_biUnion.mpr ⟨r, Finset.mem_univ r, Finset.mem_filter.mpr ⟨Finset.mem_univ t, hr⟩⟩
+  have hcard_le : (2 ^ m) ^ k ≤ 2 ^ m * (2 ^ m - A.card) ^ k := by
+    have h1 : (Finset.univ : Finset (Fin k → (Fin m → ZMod 2))).card = (2 ^ m) ^ k := by
+      rw [Finset.card_univ, Fintype.card_fun, card_hypercube, Fintype.card_fin]
+    have h2 : (Finset.univ.biUnion (fun r : Fin m → ZMod 2 =>
+        Finset.univ.filter (fun t : Fin k → (Fin m → ZMod 2) => ∀ i, r + t i ∉ A))).card ≤
+        2 ^ m * (2 ^ m - A.card) ^ k := by
+      calc (Finset.univ.biUnion _).card
+          ≤ ∑ r : Fin m → ZMod 2,
+              (Finset.univ.filter (fun t : Fin k → (Fin m → ZMod 2) => ∀ i, r + t i ∉ A)).card :=
+            Finset.card_biUnion_le
+        _ = ∑ _r : Fin m → ZMod 2, (2 ^ m - A.card) ^ k := by
+            refine Finset.sum_congr rfl fun r _ => card_bad_tuples A r
+        _ = 2 ^ m * (2 ^ m - A.card) ^ k := by
+            rw [Finset.sum_const, Finset.card_univ, card_hypercube, smul_eq_mul]
+    exact le_trans (h1 ▸ Finset.card_le_card huniv) h2
+  have hcard_le_q : ((2 ^ m : ℚ)) ^ k ≤ (2 ^ m : ℚ) * ((2 ^ m - A.card : ℚ)) ^ k := by
+    have hle : A.card ≤ 2 ^ m := by
+      simpa [card_hypercube] using A.card_le_univ
+    have hq : (((2 ^ m) ^ k : ℕ) : ℚ) ≤ ((2 ^ m * (2 ^ m - A.card) ^ k : ℕ) : ℚ) := by
+      exact_mod_cast hcard_le
+    push_cast [Nat.cast_sub hle] at hq
+    exact hq
+  have hpow_pos : (0 : ℚ) < (2 ^ m : ℚ) ^ k := by positivity
+  have hdiv : (1 : ℚ) ≤ ((2 ^ m - A.card : ℚ) / (2 ^ m : ℚ)) ^ k * (2 ^ m : ℚ) := by
+    rw [div_pow, mul_comm, ← mul_div_assoc]
+    exact (le_div_iff₀ hpow_pos).mpr (by simpa using hcard_le_q)
+  linarith
+
+/-- **Lautemann's Soundness Lemma** (Q7525845): if `k * A.card < 2 ^ m`, then no `k`-tuple
+of shifts `t : Fin k → (Fin m → ZMod 2)` can cover `Fin m → ZMod 2` by translates of `A`. -/
+public theorem lautemann_soundness {m k : ℕ} (A : Finset (Fin m → ZMod 2))
+    (hsound : k * A.card < 2 ^ m) :
+    ¬ ∃ t : Fin k → (Fin m → ZMod 2), ∀ r : Fin m → ZMod 2, ∃ i : Fin k, r + t i ∈ A := by
+  rintro ⟨t, ht⟩
+  have huniv : (Finset.univ : Finset (Fin m → ZMod 2)) ⊆
+      Finset.univ.biUnion (fun i : Fin k => A.image (fun a => a - t i)) := by
+    intro r _
+    obtain ⟨i, hi⟩ := ht r
+    refine Finset.mem_biUnion.mpr ⟨i, Finset.mem_univ i, Finset.mem_image.mpr ⟨r + t i, hi, ?_⟩⟩
+    simp
+  have hcard_le : 2 ^ m ≤ k * A.card := by
+    have h1 : (Finset.univ : Finset (Fin m → ZMod 2)).card = 2 ^ m := by
+      rw [Finset.card_univ, card_hypercube]
+    have h2 : (Finset.univ.biUnion (fun i : Fin k => A.image (fun a => a - t i))).card ≤
+        k * A.card := by
+      calc (Finset.univ.biUnion (fun i : Fin k => A.image (fun a => a - t i))).card
+          ≤ ∑ i : Fin k, (A.image (fun a => a - t i)).card := Finset.card_biUnion_le
+        _ ≤ ∑ _i : Fin k, A.card := Finset.sum_le_sum fun i _ => Finset.card_image_le
+        _ = k * A.card := by rw [Finset.sum_const, Finset.card_fin, smul_eq_mul]
+    exact le_trans (h1 ▸ Finset.card_le_card huniv) h2
+  omega
+
+/-- **Sipser-Lautemann `Σ₂` Characterization** (Q7525845): for any language `L : α → Prop`
+admitting a `BPP` verifier `V : α → (Fin m → ZMod 2) → Bool` with error `ε ≥ 0`
+satisfying `(k : ℚ) * ε < 1` and `ε ^ k * (2 ^ m : ℚ) < 1`, `L x` holds if and only if
+`∃ t : Fin k → (Fin m → ZMod 2), ∀ r, ∃ i, V x (r + t i) = true`. -/
+public theorem sipser_lautemann_sigma2 {α : Type*} {m k : ℕ}
+    (L : α → Prop) (V : α → (Fin m → ZMod 2) → Bool) (ε : ℚ)
+    (hk_eps : (k : ℚ) * ε < 1) (heps_pow : ε ^ k * (2 ^ m : ℚ) < 1)
+    (hcomp : ∀ x, L x →
+      ((2 ^ m - (Finset.univ.filter (fun r => V x r = true)).card : ℚ) / (2 ^ m : ℚ)) ≤ ε)
+    (hsound : ∀ x, ¬ L x →
+      ((Finset.univ.filter (fun r => V x r = true)).card : ℚ) / (2 ^ m : ℚ) ≤ ε) :
+    ∀ x, L x ↔ ∃ t : Fin k → (Fin m → ZMod 2), ∀ r : Fin m → ZMod 2, ∃ i : Fin k, V x (r + t i) = true := by
   intro x
-  let A := Finset.univ.filter fun r : Fin m → ZMod 2 => M x r = true
+  let A : Finset (Fin m → ZMod 2) := Finset.univ.filter (fun r => V x r = true)
+  have h2m_pos : (0 : ℚ) < (2 ^ m : ℚ) := by positivity
   constructor
   · intro hx
-    obtain ⟨s, hs⟩ := large_set_covering A (h_yes x hx)
-    refine ⟨s, fun r => ?_⟩
-    obtain ⟨i, hi⟩ := hs r
+    have hc := hcomp x hx
+    have hnonneg : 0 ≤ ((2 ^ m - A.card : ℚ) / (2 ^ m : ℚ)) := by
+      have hle : A.card ≤ 2 ^ m := by simpa [card_hypercube] using A.card_le_univ
+      have hle_q : (A.card : ℚ) ≤ (2 ^ m : ℚ) := by exact_mod_cast hle
+      exact div_nonneg (sub_nonneg.mpr hle_q) (le_of_lt h2m_pos)
+    have hpow : ((2 ^ m - A.card : ℚ) / (2 ^ m : ℚ)) ^ k * (2 ^ m : ℚ) < 1 := by
+      calc ((2 ^ m - A.card : ℚ) / (2 ^ m : ℚ)) ^ k * (2 ^ m : ℚ)
+          ≤ ε ^ k * (2 ^ m : ℚ) :=
+            mul_le_mul_of_nonneg_right (pow_le_pow_left₀ hnonneg hc k) (le_of_lt h2m_pos)
+        _ < 1 := heps_pow
+    obtain ⟨t, ht⟩ := lautemann_covering A hpow
+    refine ⟨t, fun r => ?_⟩
+    obtain ⟨i, hi⟩ := ht r
     exact ⟨i, (Finset.mem_filter.mp hi).2⟩
-  · rintro ⟨s, hs⟩
-    by_contra hx
-    obtain ⟨r, hr⟩ := small_set_noncovering A (h_no x hx) s
-    obtain ⟨i, hi⟩ := hs r
-    exact hr i (Finset.mem_filter.mpr ⟨Finset.mem_univ _, hi⟩)
+  · intro ⟨t, ht⟩
+    by_contra hnx
+    have hs := hsound x hnx
+    have hlt : k * A.card < 2 ^ m := by
+      have hq : (k : ℚ) * (A.card : ℚ) < (2 ^ m : ℚ) := by
+        calc (k : ℚ) * (A.card : ℚ)
+            = (k : ℚ) * ((A.card : ℚ) / (2 ^ m : ℚ)) * (2 ^ m : ℚ) := by
+              field_simp [ne_of_gt h2m_pos]
+          _ ≤ (k : ℚ) * ε * (2 ^ m : ℚ) := by
+              refine mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left hs (by positivity))
+                (le_of_lt h2m_pos)
+          _ < 1 * (2 ^ m : ℚ) := mul_lt_mul_of_pos_right hk_eps h2m_pos
+          _ = (2 ^ m : ℚ) := one_mul _
+      exact_mod_cast hq
+    apply lautemann_soundness A hlt
+    refine ⟨t, fun r => ?_⟩
+    obtain ⟨i, hi⟩ := ht r
+    exact ⟨i, Finset.mem_filter.mpr ⟨Finset.mem_univ _, hi⟩⟩
 
-/-- **Sipser–Lautemann `Π₂` characterization** (dual via complement decider `!M x r`):
-`L x ↔ ∀ s : Fin k → (Fin m → ZMod 2), ∃ r, ∀ i, M x (r + s i) = true`. -/
-theorem sipser_lautemann_pi2 {X : Type*} {m k : ℕ} (L : X → Prop)
-    (M : X → (Fin m → ZMod 2) → Bool)
-    (h_yes : ∀ x, L x →
-      k * (Finset.univ.filter fun r => M x r = false).card < 2 ^ m)
-    (h_no : ∀ x, ¬L x →
-      2 ^ m * ((Finset.univ.filter fun r => M x r = false)ᶜ.card) ^ k < (2 ^ m) ^ k) :
-    ∀ x, L x ↔ ∀ s : Fin k → (Fin m → ZMod 2), ∃ r : Fin m → ZMod 2,
-      ∀ i : Fin k, M x (r + s i) = true := by
+/-- **Sipser-Lautemann `Π₂` Characterization** (Q7525845): under the same `BPP` hypotheses,
+`L x` holds if and only if `∀ t : Fin k → (Fin m → ZMod 2), ∃ r, ∀ i, V x (r + t i) = true`. -/
+public theorem sipser_lautemann_pi2 {α : Type*} {m k : ℕ}
+    (L : α → Prop) (V : α → (Fin m → ZMod 2) → Bool) (ε : ℚ)
+    (hk_eps : (k : ℚ) * ε < 1) (heps_pow : ε ^ k * (2 ^ m : ℚ) < 1)
+    (hcomp : ∀ x, L x →
+      ((2 ^ m - (Finset.univ.filter (fun r => V x r = true)).card : ℚ) / (2 ^ m : ℚ)) ≤ ε)
+    (hsound : ∀ x, ¬ L x →
+      ((Finset.univ.filter (fun r => V x r = true)).card : ℚ) / (2 ^ m : ℚ) ≤ ε) :
+    ∀ x, L x ↔ ∀ t : Fin k → (Fin m → ZMod 2), ∃ r : Fin m → ZMod 2, ∀ i : Fin k, V x (r + t i) = true := by
+  have hcomp_not : ∀ x, ¬ L x →
+      ((2 ^ m - (Finset.univ.filter (fun r => (!V x r) = true)).card : ℚ) / (2 ^ m : ℚ)) ≤ ε := by
+    intro x hnx
+    have hsplit : (Finset.univ.filter (fun r => (!V x r) = true)).card +
+        (Finset.univ.filter (fun r => V x r = true)).card = 2 ^ m := by
+      have hunion : Finset.univ.filter (fun r : Fin m → ZMod 2 => (!V x r) = true) =
+          (Finset.univ.filter (fun r : Fin m → ZMod 2 => V x r = true))ᶜ := by
+        ext r; simp
+      rw [hunion, Finset.card_compl_add_card, card_hypercube]
+    have heq : ((2 ^ m : ℚ) - (Finset.univ.filter (fun r => (!V x r) = true)).card) =
+        ((Finset.univ.filter (fun r => V x r = true)).card : ℚ) := by
+      have hq : (((Finset.univ.filter (fun r => (!V x r) = true)).card +
+          (Finset.univ.filter (fun r => V x r = true)).card : ℕ) : ℚ) = ((2 ^ m : ℕ) : ℚ) := by
+        exact_mod_cast hsplit
+      push_cast at hq
+      linarith
+    rw [heq]
+    exact hsound x hnx
+  have hsound_not : ∀ x, ¬ ¬ L x →
+      ((Finset.univ.filter (fun r => (!V x r) = true)).card : ℚ) / (2 ^ m : ℚ) ≤ ε := by
+    intro x hx
+    have hx' : L x := not_not.mp hx
+    have hsplit : (Finset.univ.filter (fun r => (!V x r) = true)).card +
+        (Finset.univ.filter (fun r => V x r = true)).card = 2 ^ m := by
+      have hunion : Finset.univ.filter (fun r : Fin m → ZMod 2 => (!V x r) = true) =
+          (Finset.univ.filter (fun r : Fin m → ZMod 2 => V x r = true))ᶜ := by
+        ext r; simp
+      rw [hunion, Finset.card_compl_add_card, card_hypercube]
+    have heq : ((Finset.univ.filter (fun r => (!V x r) = true)).card : ℚ) =
+        ((2 ^ m : ℚ) - (Finset.univ.filter (fun r => V x r = true)).card) := by
+      have hq : (((Finset.univ.filter (fun r => (!V x r) = true)).card +
+          (Finset.univ.filter (fun r => V x r = true)).card : ℕ) : ℚ) = ((2 ^ m : ℕ) : ℚ) := by
+        exact_mod_cast hsplit
+      push_cast at hq
+      linarith
+    rw [heq]
+    exact hcomp x hx'
+  have hsig := sipser_lautemann_sigma2 (fun x => ¬ L x) (fun x r => !V x r) ε hk_eps heps_pow
+    hcomp_not hsound_not
   intro x
-  have hsig := sipser_lautemann_sigma2 (fun y => ¬L y) (fun y r => !M y r)
-    (fun y hy => by
-      have heq : (Finset.univ.filter fun r => (!M y r) = true) =
-          Finset.univ.filter fun r => M y r = false := by
-        ext r; simp
-      rw [heq]
-      exact h_no y hy)
-    (fun y hy => by
-      have heq : (Finset.univ.filter fun r => (!M y r) = true) =
-          Finset.univ.filter fun r => M y r = false := by
-        ext r; simp
-      rw [heq]
-      exact h_yes y (not_not.mp hy))
-    x
-  constructor
-  · intro hx s
-    by_contra hnot
-    push Not at hnot
-    have hex : ∃ s : Fin k → (Fin m → ZMod 2), ∀ r, ∃ i, (!M x (r + s i)) = true :=
-      ⟨s, fun r => by
-        obtain ⟨i, hi⟩ := hnot r
-        exact ⟨i, by simp [hi]⟩⟩
-    exact (hsig.mpr hex) hx
-  · intro hall
-    by_contra hx
-    obtain ⟨s, hs⟩ := hsig.mp hx
-    obtain ⟨r, hr⟩ := hall s
-    obtain ⟨i, hi⟩ := hs r
-    have := hr i
-    simp_all
+  have h1 := not_congr (hsig x)
+  push Not at h1
+  simpa using h1
 
-/-- **Sipser–Lautemann Theorem (`BPP ⊆ Σ₂ ∩ Π₂`)** with concrete amplified error bound:
-if for every `x`, `M x` errs on at most `e` random strings `r : Fin m → ZMod 2` where
-`e * (2 * (m + 1)) ≤ 2 ^ m`, then `L` has both a `Σ₂` characterization and a `Π₂`
-characterization with `k = m + 1` quantifiers. -/
-theorem sipser_lautemann {X : Type*} (m : ℕ) (L : X → Prop)
-    (M : X → (Fin m → ZMod 2) → Bool)
-    (h_err_yes : ∀ x, L x → (Finset.univ.filter fun r => M x r = false).card * (2 * (m + 1)) ≤ 2 ^ m)
-    (h_err_no : ∀ x, ¬L x → (Finset.univ.filter fun r => M x r = true).card * (2 * (m + 1)) ≤ 2 ^ m) :
-    ∀ x,
-      (L x ↔ ∃ s : Fin (m + 1) → (Fin m → ZMod 2), ∀ r : Fin m → ZMod 2,
-        ∃ i : Fin (m + 1), M x (r + s i) = true) ∧
-      (L x ↔ ∀ s : Fin (m + 1) → (Fin m → ZMod 2), ∃ r : Fin m → ZMod 2,
-        ∀ i : Fin (m + 1), M x (r + s i) = true) := by
-  have h_small : ∀ (x : X) (A : Finset (Fin m → ZMod 2)),
-      A.card * (2 * (m + 1)) ≤ 2 ^ m → (m + 1) * A.card < 2 ^ m := by
-    intro x A hA
-    have hpow_pos : 0 < 2 ^ m := by positivity
-    nlinarith
-  have h_large : ∀ (x : X) (A : Finset (Fin m → ZMod 2)),
-      Aᶜ.card * (2 * (m + 1)) ≤ 2 ^ m → 2 ^ m * (Aᶜ.card) ^ (m + 1) < (2 ^ m) ^ (m + 1) := by
-    intro x A hAc
-    have h1 : (Aᶜ.card) ^ (m + 1) * (2 * (m + 1)) ^ (m + 1) ≤ (2 ^ m) ^ (m + 1) := by
-      rw [← mul_pow]
-      exact Nat.pow_le_pow_left hAc (m + 1)
-    have h2 : 2 ^ m < (2 * (m + 1)) ^ (m + 1) := by
-      calc 2 ^ m < 2 ^ (m + 1) := Nat.pow_lt_pow_right (by norm_num) (Nat.lt_succ_self m)
-        _ ≤ (2 * (m + 1)) ^ (m + 1) :=
-          Nat.pow_le_pow_left (by omega) (m + 1)
-    have h3 : 2 ^ m * ((Aᶜ.card) ^ (m + 1) * (2 * (m + 1)) ^ (m + 1)) ≤
-        2 ^ m * (2 ^ m) ^ (m + 1) := Nat.mul_le_mul_left _ h1
-    have h4 : 2 ^ m * (Aᶜ.card) ^ (m + 1) * (2 * (m + 1)) ^ (m + 1) <
-        (2 ^ m) ^ (m + 1) * (2 * (m + 1)) ^ (m + 1) := by
-      calc 2 ^ m * (Aᶜ.card) ^ (m + 1) * (2 * (m + 1)) ^ (m + 1)
-          = 2 ^ m * ((Aᶜ.card) ^ (m + 1) * (2 * (m + 1)) ^ (m + 1)) := by ring
-        _ ≤ 2 ^ m * (2 ^ m) ^ (m + 1) := h3
-        _ < (2 * (m + 1)) ^ (m + 1) * (2 ^ m) ^ (m + 1) := by
-            have hpow_pos : 0 < (2 ^ m) ^ (m + 1) := by positivity
-            exact Nat.mul_lt_mul_of_pos_right h2 hpow_pos
-        _ = (2 ^ m) ^ (m + 1) * (2 * (m + 1)) ^ (m + 1) := by ring
-    exact Nat.lt_of_mul_lt_mul_right h4
-  intro x
-  refine ⟨?_, ?_⟩
-  · refine sipser_lautemann_sigma2 L M ?_ ?_ x
-    · intro y hy
-      apply h_large y
-      have heq : (Finset.univ.filter fun r => M y r = true)ᶜ =
-          Finset.univ.filter fun r => M y r = false := by
-        ext r; simp
-      rw [heq]
-      exact h_err_yes y hy
-    · intro y hy
-      apply h_small y
-      exact h_err_no y hy
-  · refine sipser_lautemann_pi2 L M ?_ ?_ x
-    · intro y hy
-      apply h_small y
-      exact h_err_yes y hy
-    · intro y hy
-      apply h_large y
-      have heq : (Finset.univ.filter fun r => M y r = false)ᶜ =
-          Finset.univ.filter fun r => M y r = true := by
-        ext r; simp
-      rw [heq]
-      exact h_err_no y hy
+/-- **Sipser-Lautemann Theorem** (Q7525845): any `BPP` language admits both `Σ₂` (`∃∀`)
+and `Π₂` (`∀∃`) characterizations. -/
+public theorem sipser_lautemann {α : Type*} {m k : ℕ}
+    (L : α → Prop) (V : α → (Fin m → ZMod 2) → Bool) (ε : ℚ)
+    (hk_eps : (k : ℚ) * ε < 1) (heps_pow : ε ^ k * (2 ^ m : ℚ) < 1)
+    (hcomp : ∀ x, L x →
+      ((2 ^ m - (Finset.univ.filter (fun r => V x r = true)).card : ℚ) / (2 ^ m : ℚ)) ≤ ε)
+    (hsound : ∀ x, ¬ L x →
+      ((Finset.univ.filter (fun r => V x r = true)).card : ℚ) / (2 ^ m : ℚ) ≤ ε) :
+    (∀ x, L x ↔ ∃ t : Fin k → (Fin m → ZMod 2), ∀ r : Fin m → ZMod 2, ∃ i : Fin k, V x (r + t i) = true) ∧
+    (∀ x, L x ↔ ∀ t : Fin k → (Fin m → ZMod 2), ∃ r : Fin m → ZMod 2, ∀ i : Fin k, V x (r + t i) = true) :=
+  ⟨sipser_lautemann_sigma2 L V ε hk_eps heps_pow hcomp hsound,
+   sipser_lautemann_pi2 L V ε hk_eps heps_pow hcomp hsound⟩
 
 end SipserLautemann
-
-end

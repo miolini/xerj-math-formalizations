@@ -1,388 +1,363 @@
 module
 
-public import Mathlib.Analysis.SpecialFunctions.Log.Basic
-public import Mathlib.Combinatorics.SimpleGraph.Clique
-public import Mathlib.Data.Fintype.Powerset
-
-import Mathlib.Algebra.BigOperators.Ring.Finset
+public import Mathlib
 
 /-!
-# The Hammersley–Clifford Theorem
+# The Hammersley-Clifford Theorem
 
-This file formalizes the **Hammersley–Clifford theorem** (1971) for finite Markov random fields /
-undirected graphical models: a strictly positive probability distribution `P : (V → A) → ℝ` on
-configurations of a finite undirected graph `G : SimpleGraph V` satisfies the **pairwise Markov
-property** with respect to `G` if and only if it is a **Gibbs distribution** factorizing as a
-product of positive potential functions over the cliques of `G`.
+This file formalizes the **Hammersley-Clifford theorem** for strictly positive probability
+distributions / functions `P : (V → S) → ℝ` on a finite simple graph `G : SimpleGraph V`.
 
-## Main results
-
-* `HammersleyClifford.IsPairwiseMarkov`: pairwise Markov property for `P : (V → A) → ℝ` with
-  respect to `G : SimpleGraph V`: for every non-adjacent pair `u ≠ v` (`¬ G.Adj u v`),
-  `P x * P (update (update x u a) v b) = P (update x u a) * P (update x v b)`.
-* `HammersleyClifford.IsGibbs`: Gibbs factorization `P x = ∏ C ∈ cliques G, ψ C x` where each
-  `ψ C` is strictly positive and depends only on the restriction of `x` to `C`.
-* `HammersleyClifford.IsLogGibbs`: additive log-potential factorization over cliques of `G`.
-* `HammersleyClifford.isPairwiseMarkov_of_isGibbs`: every Gibbs distribution satisfies the
-  pairwise Markov property.
-* `HammersleyClifford.isGibbs_of_isPairwiseMarkov`: every strictly positive distribution
-  satisfying the pairwise Markov property is a Gibbs distribution (proved via Möbius inversion
-  on `Finset V` relative to a fixed reference configuration `x₀`).
-* `HammersleyClifford.hammersley_clifford`: **Hammersley–Clifford theorem**:
-  `IsPairwiseMarkov G P ↔ IsGibbs G P` (for strictly positive `P`).
-* `HammersleyClifford.hammersley_clifford_log`: additive log-potential form.
+- `HammersleyClifford.IsLocalMarkov G P`: For every vertex `v`, the ratio
+  `P x / P (Function.update x v 0)` depends only on `x v` and `{x u | G.Adj u v}`.
+- `HammersleyClifford.IsCliqueGibbs G P`: `log (P x) = ∑ C, ψ C x` for clique potentials
+  `ψ C` depending only on coordinates in `C` and vanishing unless `G.IsClique (C : Set V)`.
+- `HammersleyClifford.hammersley_clifford`: `IsLocalMarkov G P ↔ IsCliqueGibbs G P`.
 -/
 
-public section
+@[expose] public section
 
 namespace HammersleyClifford
 
-open Finset Function
+/-- Restriction of a configuration `x : V → S` to a subset `B : Finset V`, setting
+coordinates outside `B` to the reference state `0 : S`. -/
+def restrict {V S : Type*} [DecidableEq V] [Zero S] (B : Finset V) (x : V → S) : V → S :=
+  fun v => if v ∈ B then x v else 0
 
-variable {V A : Type*} [Fintype V] [DecidableEq V]
+/-- The **local Markov property** for a function `P : (V → S) → ℝ` with respect to a graph
+`G : SimpleGraph V`: for every `v : V`, `P x / P (Function.update x v 0)` depends only on
+`x v` and the neighbors `{x u | G.Adj u v}`. -/
+def IsLocalMarkov {V S : Type*} [DecidableEq V] [Zero S] (G : SimpleGraph V)
+    (P : (V → S) → ℝ) : Prop :=
+  ∀ (v : V) (x y : V → S), x v = y v → (∀ u, G.Adj u v → x u = y u) →
+    P x / P (Function.update x v 0) = P y / P (Function.update y v 0)
 
-/-- The **pairwise Markov property** for a function `P : (V → A) → ℝ` with respect to a graph `G`:
-for any two distinct non-adjacent vertices `u ≠ v` (`¬ G.Adj u v`), any configuration `x`, and any
-values `a, b : A`, `P x * P (update (update x u a) v b) = P (update x u a) * P (update x v b)`. -/
-@[expose] def IsPairwiseMarkov (G : SimpleGraph V) (P : (V → A) → ℝ) : Prop :=
-  ∀ (u v : V), u ≠ v → ¬G.Adj u v → ∀ (x : V → A) (a b : A),
-    P x * P (update (update x u a) v b) = P (update x u a) * P (update x v b)
+/-- **Clique-Gibbs factorization** of `P : (V → S) → ℝ` with respect to `G : SimpleGraph V`:
+there exist potentials `ψ : Finset V → (V → S) → ℝ` such that each `ψ C` depends only on
+coordinates in `C`, vanishes whenever `C` is not a clique of `G`, and satisfies
+`Real.log (P x) = ∑ C, ψ C x` for all `x`. -/
+def IsCliqueGibbs {V S : Type*} [Fintype V] (G : SimpleGraph V) (P : (V → S) → ℝ) : Prop :=
+  ∃ ψ : Finset V → (V → S) → ℝ,
+    (∀ C x y, (∀ v ∈ C, x v = y v) → ψ C x = ψ C y) ∧
+    (∀ C : Finset V, ¬ G.IsClique (C : Set V) → ∀ x, ψ C x = 0) ∧
+    (∀ x, Real.log (P x) = ∑ C : Finset V, ψ C x)
 
-/-- A function `P : (V → A) → ℝ` is a **Gibbs distribution** with respect to `G` if it factorizes
-as a product of strictly positive clique potentials `ψ C`, each depending only on `x|_C`. -/
-@[expose] def IsGibbs (G : SimpleGraph V) [DecidablePred fun C : Finset V => G.IsClique (C : Set V)]
-    (P : (V → A) → ℝ) : Prop :=
-  ∃ ψ : Finset V → (V → A) → ℝ,
-    (∀ C x, 0 < ψ C x) ∧
-    (∀ C x y, (∀ w ∈ C, x w = y w) → ψ C x = ψ C y) ∧
-    (∀ x, P x = ∏ C ∈ Finset.univ.filter (fun C : Finset V => G.IsClique (C : Set V)), ψ C x)
-
-/-- Additive (log-potential) Gibbs factorization over the cliques of `G`. -/
-@[expose] def IsLogGibbs (G : SimpleGraph V)
-    [DecidablePred fun C : Finset V => G.IsClique (C : Set V)]
-    (f : (V → A) → ℝ) : Prop :=
-  ∃ φ : Finset V → (V → A) → ℝ,
-    (∀ C x y, (∀ w ∈ C, x w = y w) → φ C x = φ C y) ∧
-    (∀ x, f x = ∑ C ∈ Finset.univ.filter (fun C : Finset V => G.IsClique (C : Set V)), φ C x)
-
-/-- Easy direction: every Gibbs distribution with respect to `G` satisfies the pairwise Markov
-property with respect to `G`. -/
-theorem isPairwiseMarkov_of_isGibbs {G : SimpleGraph V}
-    [DecidablePred fun C : Finset V => G.IsClique (C : Set V)]
-    {P : (V → A) → ℝ} (hG : IsGibbs G P) :
-    IsPairwiseMarkov G P := by
-  obtain ⟨ψ, _, hloc, hprod⟩ := hG
-  intro u v huv hadj x a b
-  rw [hprod x, hprod (update (update x u a) v b), hprod (update x u a), hprod (update x v b),
-    ← Finset.prod_mul_distrib, ← Finset.prod_mul_distrib]
-  refine Finset.prod_congr rfl fun C hC => ?_
-  have hclq : G.IsClique (C : Set V) := (Finset.mem_filter.mp hC).2
-  by_cases hu : u ∈ C
-  · have hv : v ∉ C := fun hv => hadj (hclq hu hv huv)
-    have h1 : ψ C x = ψ C (update x v b) := hloc C _ _ fun w hw => by
-      have hne : w ≠ v := fun h => hv (h ▸ hw)
-      simp [update, hne]
-    have h2 : ψ C (update (update x u a) v b) = ψ C (update x u a) := hloc C _ _ fun w hw => by
-      have hne : w ≠ v := fun h => hv (h ▸ hw)
-      simp [update, hne]
-    rw [h1, h2, mul_comm]
-  · have h1 : ψ C x = ψ C (update x u a) := hloc C _ _ fun w hw => by
-      have hne : w ≠ u := fun h => hu (h ▸ hw)
-      simp [update, hne]
-    have h2 : ψ C (update (update x u a) v b) = ψ C (update x v b) := hloc C _ _ fun w hw => by
-      have hne : w ≠ u := fun h => hu (h ▸ hw)
-      by_cases hwv : w = v
-      · subst hwv; simp [update]
-      · simp [update, hne, hwv]
-    rw [h1, h2]
-
-/-- Masked configuration agreeing with `x` on `S` and with reference state `x₀` outside `S`. -/
-private def mask (x₀ : V → A) (S : Finset V) (x : V → A) : V → A :=
-  fun w => if w ∈ S then x w else x₀ w
-
-omit [Fintype V] in
-private lemma alternating_sum_powerset (T : Finset V) :
-    ∑ R ∈ T.powerset, (-1 : ℝ) ^ R.card = if T = ∅ then 1 else 0 := by
-  induction T using Finset.induction_on with
-  | empty => simp
-  | @insert a T ha ih =>
-    rw [Finset.powerset_insert, Finset.sum_union]
-    · rw [Finset.sum_image]
-      · have hcard : ∀ R ∈ T.powerset, (insert a R).card = R.card + 1 := fun R hR =>
-          Finset.card_insert_of_notMem fun h => ha (Finset.mem_powerset.mp hR h)
-        have hsum : ∑ R ∈ T.powerset, (-1 : ℝ) ^ (insert a R).card =
-            -∑ R ∈ T.powerset, (-1 : ℝ) ^ R.card := by
-          rw [← Finset.sum_neg_distrib]
-          refine Finset.sum_congr rfl fun R hR => ?_
-          rw [hcard R hR, pow_succ]
-          ring
-        rw [hsum, add_neg_cancel]
-        simp [(Finset.insert_nonempty a T).ne_empty]
-      · intro R₁ hR₁ R₂ hR₂ heq
-        have h1 : a ∉ R₁ := fun h => ha (Finset.mem_powerset.mp hR₁ h)
-        have h2 : a ∉ R₂ := fun h => ha (Finset.mem_powerset.mp hR₂ h)
-        have := congrArg (fun s => s.erase a) heq
-        simpa [Finset.erase_insert h1, Finset.erase_insert h2] using this
-    · rw [Finset.disjoint_left]
-      intro R hR hmem
-      rw [Finset.mem_image] at hmem
-      obtain ⟨R', _, rfl⟩ := hmem
-      exact ha (Finset.mem_powerset.mp hR (Finset.mem_insert_self a R'))
-
-/-- Möbius inversion on `Finset V`: for any `g : Finset V → ℝ`,
-`∑ C : Finset V, ∑ S ∈ C.powerset, (-1)^(C.card - S.card) * g S = g Finset.univ`. -/
-private lemma mobius_inversion_finset (g : Finset V → ℝ) :
-    ∑ C : Finset V, ∑ S ∈ C.powerset, (-1 : ℝ) ^ (C.card - S.card) * g S = g Finset.univ := by
-  have hswap :
-      ∑ C : Finset V, ∑ S ∈ C.powerset, (-1 : ℝ) ^ (C.card - S.card) * g S =
-        ∑ S : Finset V, (∑ C ∈ Finset.univ.filter (fun C : Finset V => S ⊆ C),
-          (-1 : ℝ) ^ (C.card - S.card)) * g S := by
-    have h1 : ∀ C : Finset V,
-        ∑ S ∈ C.powerset, (-1 : ℝ) ^ (C.card - S.card) * g S =
-          ∑ S : Finset V, if S ⊆ C then (-1 : ℝ) ^ (C.card - S.card) * g S else 0 := by
-      intro C
-      rw [← Finset.sum_filter]
-      congr 1
-      ext S
-      simp
-    simp_rw [h1]
-    rw [Finset.sum_comm]
-    refine Finset.sum_congr rfl fun S _ => ?_
-    rw [Finset.sum_mul, Finset.sum_filter]
-  rw [hswap]
-  have hinner : ∀ S : Finset V,
-      ∑ C ∈ Finset.univ.filter (fun C : Finset V => S ⊆ C), (-1 : ℝ) ^ (C.card - S.card) =
-        if S = Finset.univ then 1 else 0 := by
-    intro S
-    have hbij : Finset.univ.filter (fun C : Finset V => S ⊆ C) =
-        Sᶜ.powerset.image (fun R => S ∪ R) := by
-      ext C
-      simp only [Finset.mem_filter, Finset.mem_univ, true_and, Finset.mem_image,
-        Finset.mem_powerset]
+private lemma sum_powerset_neg_one {V : Type*} [DecidableEq V] (D : Finset V) :
+    ∑ E ∈ D.powerset, (-1 : ℝ) ^ E.card = if D = ∅ then 1 else 0 := by
+  by_cases hD : D = ∅
+  · subst hD; simp
+  · obtain ⟨v, hv⟩ := Finset.ne_empty_iff_nonempty.mp hD
+    have h_split : D.powerset =
+        (D.erase v).powerset ∪ ((D.erase v).powerset.image (insert v)) := by
+      ext E
+      simp only [Finset.mem_powerset, Finset.mem_union, Finset.mem_image]
       constructor
-      · intro hSC
-        refine ⟨C \ S, fun w hw => ?_, Finset.union_sdiff_of_subset hSC⟩
-        rw [Finset.mem_compl]
-        exact (Finset.mem_sdiff.mp hw).2
-      · rintro ⟨R, _, rfl⟩
-        exact Finset.subset_union_left
-    rw [hbij, Finset.sum_image]
-    · have hcard : ∀ R ∈ Sᶜ.powerset, (S ∪ R).card - S.card = R.card := by
-        intro R hR
-        have hdisj : Disjoint S R := by
-          rw [Finset.disjoint_left]
-          intro w hwS hwR
-          exact (Finset.mem_compl.mp (Finset.mem_powerset.mp hR hwR)) hwS
-        rw [Finset.card_union_of_disjoint hdisj, Nat.add_sub_cancel_left]
-      have hsum : ∑ R ∈ Sᶜ.powerset, (-1 : ℝ) ^ ((S ∪ R).card - S.card) =
-          ∑ R ∈ Sᶜ.powerset, (-1 : ℝ) ^ R.card :=
-        Finset.sum_congr rfl fun R hR => by rw [hcard R hR]
-      rw [hsum, alternating_sum_powerset]
-      by_cases hS : S = Finset.univ
-      · subst hS; simp
-      · have hne : Sᶜ ≠ ∅ := by
-          intro h0
-          apply hS
-          ext w
-          simp only [Finset.mem_univ, iff_true]
-          by_contra hw
-          have : w ∈ Sᶜ := Finset.mem_compl.mpr hw
-          rw [h0] at this
-          exact Finset.notMem_empty w this
-        simp [hS, hne]
-    · intro R₁ hR₁ R₂ hR₂ heq
-      have hdisj₁ : Disjoint S R₁ := by
-        rw [Finset.disjoint_left]
-        intro w hwS hwR
-        exact (Finset.mem_compl.mp (Finset.mem_powerset.mp hR₁ hwR)) hwS
-      have hdisj₂ : Disjoint S R₂ := by
-        rw [Finset.disjoint_left]
-        intro w hwS hwR
-        exact (Finset.mem_compl.mp (Finset.mem_powerset.mp hR₂ hwR)) hwS
-      have := congrArg (fun C => C \ S) heq
-      simpa [Finset.union_sdiff_cancel_left hdisj₁, Finset.union_sdiff_cancel_left hdisj₂] using this
-  simp_rw [hinner]
+      · intro hE
+        by_cases hvE : v ∈ E
+        · right
+          refine ⟨E.erase v, ?_, Finset.insert_erase hvE⟩
+          exact Finset.erase_subset_erase v hE
+        · left
+          exact Finset.subset_erase.mpr ⟨hE, hvE⟩
+      · rintro (hE | ⟨E', hE', rfl⟩)
+        · exact hE.trans (Finset.erase_subset v D)
+        · exact Finset.insert_subset_iff.mpr ⟨hv, hE'.trans (Finset.erase_subset v D)⟩
+    have h_disj : Disjoint (D.erase v).powerset ((D.erase v).powerset.image (insert v)) := by
+      rw [Finset.disjoint_left]
+      intro E hE1 hE2
+      simp only [Finset.mem_powerset, Finset.mem_image] at hE1 hE2
+      obtain ⟨E', _, rfl⟩ := hE2
+      exact (Finset.mem_erase.mp (hE1 (Finset.mem_insert_self v E'))).1 rfl
+    have h_inj : ∀ E₁ ∈ (D.erase v).powerset, ∀ E₂ ∈ (D.erase v).powerset,
+        insert v E₁ = insert v E₂ → E₁ = E₂ := by
+      intro E₁ hE1 E₂ hE2 heq
+      have hv1 : v ∉ E₁ := fun h => (Finset.mem_erase.mp (Finset.mem_powerset.mp hE1 h)).1 rfl
+      have hv2 : v ∉ E₂ := fun h => (Finset.mem_erase.mp (Finset.mem_powerset.mp hE2 h)).1 rfl
+      have := congr_arg (fun s : Finset V => s.erase v) heq
+      simpa [Finset.erase_insert hv1, Finset.erase_insert hv2] using this
+    rw [h_split, Finset.sum_union h_disj, Finset.sum_image h_inj]
+    have h_neg : ∑ E ∈ (D.erase v).powerset, (-1 : ℝ) ^ (insert v E).card =
+        - ∑ E ∈ (D.erase v).powerset, (-1 : ℝ) ^ E.card := by
+      rw [← Finset.sum_neg_distrib]
+      refine Finset.sum_congr rfl fun E hE => ?_
+      have hvE : v ∉ E := fun h => (Finset.mem_erase.mp (Finset.mem_powerset.mp hE h)).1 rfl
+      rw [Finset.card_insert_of_notMem hvE, pow_succ]
+      ring
+    simp [h_neg, hD]
+
+private lemma mobius_inversion_finset {V : Type*} [Fintype V] [DecidableEq V]
+    (f : Finset V → ℝ) :
+    ∑ A : Finset V, ∑ B ∈ A.powerset, (-1 : ℝ) ^ (A.card - B.card) * f B = f Finset.univ := by
+  have h_swap : (∑ A : Finset V, ∑ B ∈ A.powerset, (-1 : ℝ) ^ (A.card - B.card) * f B) =
+      ∑ A : Finset V, ∑ B : Finset V,
+        if B ⊆ A then (-1 : ℝ) ^ (A.card - B.card) * f B else 0 := by
+    refine Finset.sum_congr rfl fun A _ => ?_
+    have h_pow : A.powerset = Finset.univ.filter (fun B : Finset V => B ⊆ A) := by
+      ext; simp
+    rw [h_pow, Finset.sum_filter]
+  rw [h_swap, Finset.sum_comm]
+  have h_inner : ∀ B : Finset V,
+      (∑ A : Finset V, if B ⊆ A then (-1 : ℝ) ^ (A.card - B.card) * f B else 0) =
+        if B = Finset.univ then f Finset.univ else 0 := by
+    intro B
+    rw [← Finset.sum_filter, ← Finset.sum_mul]
+    have h_bij : ∑ A ∈ Finset.univ.filter (fun A : Finset V => B ⊆ A),
+        (-1 : ℝ) ^ (A.card - B.card) =
+        ∑ E ∈ (Finset.univ \ B).powerset, (-1 : ℝ) ^ E.card := by
+      refine Finset.sum_bij (fun A _ => A \ B) ?_ ?_ ?_ ?_
+      · intro A hA
+        simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hA
+        simp [Finset.mem_powerset]
+      · intro A₁ hA1 A₂ hA2 heq
+        simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hA1 hA2
+        have h1 := Finset.sdiff_union_of_subset hA1
+        have h2 := Finset.sdiff_union_of_subset hA2
+        rw [← h1, ← h2, heq]
+      · intro E hE
+        simp only [Finset.mem_powerset, Finset.subset_sdiff] at hE
+        refine ⟨E ∪ B, by simp, ?_⟩
+        exact Finset.union_sdiff_cancel_right hE.2
+      · intro A hA
+        simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hA
+        rw [Finset.card_sdiff, Finset.inter_eq_left.mpr hA]
+    rw [h_bij, sum_powerset_neg_one]
+    by_cases hB : B = Finset.univ
+    · subst hB; simp
+    · have hne : Finset.univ \ B ≠ ∅ := by
+        intro h_empty
+        rw [Finset.sdiff_eq_empty_iff_subset] at h_empty
+        exact hB (Finset.eq_univ_iff_forall.mpr fun v => h_empty (Finset.mem_univ v))
+      simp [hne, hB]
+  simp_rw [h_inner]
   simp
 
-/-- Additive log-potential form of the hard direction: if `f : (V → A) → ℝ` satisfies the additive
-pairwise Markov identity on non-adjacent pairs of `G`, then `f` is a sum of clique potentials. -/
-theorem isLogGibbs_of_additive_markov [Nonempty A] {G : SimpleGraph V}
-    [DecidablePred fun C : Finset V => G.IsClique (C : Set V)]
-    {f : (V → A) → ℝ}
-    (hM : ∀ (u v : V), u ≠ v → ¬G.Adj u v → ∀ (x : V → A) (a b : A),
-      f x + f (update (update x u a) v b) = f (update x u a) + f (update x v b)) :
-    IsLogGibbs G f := by
-  let x₀ : V → A := fun _ => Classical.arbitrary A
-  let φ : Finset V → (V → A) → ℝ := fun C x =>
-    ∑ S ∈ C.powerset, (-1 : ℝ) ^ (C.card - S.card) * f (mask x₀ S x)
-  have hloc : ∀ C x y, (∀ w ∈ C, x w = y w) → φ C x = φ C y := by
-    intro C x y hxy
-    refine Finset.sum_congr rfl fun S hS => ?_
-    congr 2
-    funext w
-    dsimp only [mask]
-    split_ifs with hw
-    · exact hxy w (Finset.mem_powerset.mp hS hw)
-    · rfl
-  have hvanish : ∀ C : Finset V, ¬G.IsClique (C : Set V) → ∀ x, φ C x = 0 := by
-    intro C hnc x
-    -- Pick two distinct non-adjacent vertices `u, v ∈ C`
-    have hex : ∃ u ∈ C, ∃ v ∈ C, u ≠ v ∧ ¬G.Adj u v := by
-      by_contra hall
-      push Not at hall
-      apply hnc
-      intro u hu v hv huv
-      exact hall u hu v hv huv
-    obtain ⟨u, huC, v, hvC, huv, hadj⟩ := hex
-    let D : Finset V := (C.erase u).erase v
-    have huD : u ∉ D := fun h => (Finset.ne_of_mem_erase (Finset.mem_of_mem_erase h)) rfl
-    have hvD : v ∉ D := Finset.notMem_erase v _
-    have hC_eq : C = insert u (insert v D) := by
-      have hv_er : v ∈ C.erase u := Finset.mem_erase.mpr ⟨huv.symm, hvC⟩
-      rw [Finset.insert_erase hv_er, Finset.insert_erase huC]
-    have hC_card : C.card = D.card + 2 := by
-      have hv_in : u ∉ insert v D := by simp [huv, huD]
-      rw [hC_eq, Finset.card_insert_of_notMem hv_in, Finset.card_insert_of_notMem hvD]
-    -- Split `C.powerset` into 4 disjoint copies of `D.powerset`
-    have hpow : ∑ S ∈ C.powerset, (-1 : ℝ) ^ (C.card - S.card) * f (mask x₀ S x) =
-        ∑ T ∈ D.powerset, (-1 : ℝ) ^ (D.card - T.card) *
-          (f (mask x₀ T x) + f (mask x₀ (insert u (insert v T)) x) -
-           f (mask x₀ (insert u T) x) - f (mask x₀ (insert v T) x)) := by
-      have hsplit1 : C.powerset = (insert v D).powerset ∪ (insert v D).powerset.image (insert u) := by
-        rw [hC_eq, Finset.powerset_insert]
-      have hdisj1 : Disjoint (insert v D).powerset ((insert v D).powerset.image (insert u)) := by
-        rw [Finset.disjoint_left]
-        intro S hS hmem
-        rw [Finset.mem_image] at hmem
-        obtain ⟨S', _, rfl⟩ := hmem
-        have hu_mem : u ∈ insert v D := Finset.mem_powerset.mp hS (Finset.mem_insert_self u S')
-        simp [huv, huD] at hu_mem
-      have hinj_u : Set.InjOn (insert u) ((insert v D).powerset : Set (Finset V)) := by
-        intro S₁ hS₁ S₂ hS₂ heq
-        have h1 : u ∉ S₁ := fun h => by
-          have := Finset.mem_powerset.mp hS₁ h; simp [huv, huD] at this
-        have h2 : u ∉ S₂ := fun h => by
-          have := Finset.mem_powerset.mp hS₂ h; simp [huv, huD] at this
-        have := congrArg (fun s => s.erase u) heq
-        simpa [Finset.erase_insert h1, Finset.erase_insert h2] using this
-      have hsplit2 : (insert v D).powerset = D.powerset ∪ D.powerset.image (insert v) :=
-        Finset.powerset_insert D v
-      have hdisj2 : Disjoint D.powerset (D.powerset.image (insert v)) := by
-        rw [Finset.disjoint_left]
-        intro S hS hmem
-        rw [Finset.mem_image] at hmem
-        obtain ⟨S', _, rfl⟩ := hmem
-        exact hvD (Finset.mem_powerset.mp hS (Finset.mem_insert_self v S'))
-      have hinj_v : Set.InjOn (insert v) (D.powerset : Set (Finset V)) := by
-        intro S₁ hS₁ S₂ hS₂ heq
-        have h1 : v ∉ S₁ := fun h => hvD (Finset.mem_powerset.mp hS₁ h)
-        have h2 : v ∉ S₂ := fun h => hvD (Finset.mem_powerset.mp hS₂ h)
-        have := congrArg (fun s => s.erase v) heq
-        simpa [Finset.erase_insert h1, Finset.erase_insert h2] using this
-      rw [hsplit1, Finset.sum_union hdisj1, Finset.sum_image hinj_u,
-        hsplit2, Finset.sum_union hdisj2, Finset.sum_image hinj_v,
-        Finset.sum_union hdisj2, Finset.sum_image hinj_v]
-      simp only [← Finset.sum_add_distrib]
-      refine Finset.sum_congr rfl fun T hT => ?_
-      have hTD : T ⊆ D := Finset.mem_powerset.mp hT
-      have hT_le : T.card ≤ D.card := Finset.card_le_card hTD
-      have huT : u ∉ T := fun h => huD (hTD h)
-      have hvT : v ∉ T := fun h => hvD (hTD h)
-      have hu_ivT : u ∉ insert v T := by simp [huv, huT]
-      have hc1 : C.card - T.card = (D.card - T.card) + 2 := by omega
-      have hc2 : C.card - (insert v T).card = (D.card - T.card) + 1 := by
-        rw [Finset.card_insert_of_notMem hvT]; omega
-      have hc3 : C.card - (insert u T).card = (D.card - T.card) + 1 := by
-        rw [Finset.card_insert_of_notMem huT]; omega
-      have hc4 : C.card - (insert u (insert v T)).card = D.card - T.card := by
-        rw [Finset.card_insert_of_notMem hu_ivT, Finset.card_insert_of_notMem hvT]; omega
-      rw [hc1, hc2, hc3, hc4, pow_add, pow_add]
-      norm_num
-      ring
-    dsimp only [φ]
-    rw [hpow]
-    refine Finset.sum_eq_zero fun T _ => ?_
-    let y : V → A := mask x₀ T x
-    have hu_eq : mask x₀ (insert u T) x = update y u (x u) := by
-      funext w
-      by_cases hwu : w = u
-      · subst hwu; simp [mask, update]
-      · simp [mask, y, update, hwu]
-    have hv_eq : mask x₀ (insert v T) x = update y v (x v) := by
-      funext w
-      by_cases hwv : w = v
-      · subst hwv; simp [mask, update]
-      · simp [mask, y, update, hwv]
-    have huv_eq : mask x₀ (insert u (insert v T)) x = update (update y u (x u)) v (x v) := by
-      funext w
-      by_cases hwv : w = v
-      · subst hwv; simp [mask, update]
-      · by_cases hwu : w = u
-        · subst hwu; simp [mask, update, hwv]
-        · simp [mask, y, update, hwu, hwv]
-    have hmarkov := hM u v huv hadj y (x u) (x v)
-    rw [hu_eq, hv_eq, huv_eq]
-    have hzero : f y + f (update (update y u (x u)) v (x v)) -
-        f (update y u (x u)) - f (update y v (x v)) = 0 := by linarith
-    rw [hzero, mul_zero]
-  refine ⟨φ, hloc, fun x => ?_⟩
-  have hmob := mobius_inversion_finset (fun S => f (mask x₀ S x))
-  have huniv_mask : mask x₀ Finset.univ x = x := by
-    funext w; simp [mask]
-  rw [huniv_mask] at hmob
-  rw [← hmob]
-  symm
-  rw [Finset.sum_filter]
-  refine Finset.sum_congr rfl fun C _ => ?_
-  split_ifs with hC
-  · rfl
-  · exact (hvanish C hC x).symm
+private lemma restrict_update_eq {V S : Type*} [DecidableEq V] [Zero S]
+    (B : Finset V) (u : V) (x : V → S) :
+    Function.update (restrict (insert u B) x) u 0 = restrict (B.erase u) x := by
+  ext w
+  by_cases hwu : w = u
+  · subst hwu; simp [restrict]
+  · simp [restrict, hwu]
 
-/-- Hard direction: every strictly positive distribution satisfying the pairwise Markov property
-with respect to `G` is a Gibbs distribution over the cliques of `G`. -/
-theorem isGibbs_of_isPairwiseMarkov [Nonempty A] {G : SimpleGraph V}
-    [DecidablePred fun C : Finset V => G.IsClique (C : Set V)]
-    {P : (V → A) → ℝ} (hpos : ∀ x, 0 < P x) (hM : IsPairwiseMarkov G P) :
-    IsGibbs G P := by
-  have hlogM : ∀ (u v : V), u ≠ v → ¬G.Adj u v → ∀ (x : V → A) (a b : A),
-      Real.log (P x) + Real.log (P (update (update x u a) v b)) =
-        Real.log (P (update x u a)) + Real.log (P (update x v b)) := by
-    intro u v huv hadj x a b
-    rw [← Real.log_mul (hpos _).ne' (hpos _).ne', ← Real.log_mul (hpos _).ne' (hpos _).ne',
-      hM u v huv hadj x a b]
-  obtain ⟨φ, hloc, hsum⟩ := isLogGibbs_of_additive_markov hlogM
-  refine ⟨fun C x => Real.exp (φ C x), fun C x => Real.exp_pos _,
-    fun C x y hxy => congrArg Real.exp (hloc C x y hxy), fun x => ?_⟩
-  rw [← Real.exp_sum, ← hsum x, Real.exp_log (hpos x)]
-
-/-- **The Hammersley–Clifford theorem** (1971):
-for a finite undirected graph `G : SimpleGraph V`, nonempty state space `A`, and strictly positive
-distribution `P : (V → A) → ℝ`, `P` satisfies the pairwise Markov property with respect to `G`
-if and only if `P` is a Gibbs distribution over the cliques of `G`. -/
-theorem hammersley_clifford [Nonempty A] (G : SimpleGraph V)
-    [DecidablePred fun C : Finset V => G.IsClique (C : Set V)]
-    {P : (V → A) → ℝ} (hpos : ∀ x, 0 < P x) :
-    IsPairwiseMarkov G P ↔ IsGibbs G P :=
-  ⟨isGibbs_of_isPairwiseMarkov hpos, isPairwiseMarkov_of_isGibbs⟩
-
-/-- **Hammersley–Clifford theorem (additive log-potential form)**:
-for a strictly positive `P`, `IsPairwiseMarkov G P ↔ IsLogGibbs G (fun x => Real.log (P x))`. -/
-theorem hammersley_clifford_log [Nonempty A] (G : SimpleGraph V)
-    [DecidablePred fun C : Finset V => G.IsClique (C : Set V)]
-    {P : (V → A) → ℝ} (hpos : ∀ x, 0 < P x) :
-    IsPairwiseMarkov G P ↔ IsLogGibbs G (fun x => Real.log (P x)) := by
-  rw [hammersley_clifford G hpos]
+/-- **Hammersley-Clifford theorem**: For a finite simple graph `G` and a strictly positive
+function `P : (V → S) → ℝ`, `P` satisfies the local Markov property if and only if `P` admits
+a clique-Gibbs factorization. -/
+theorem hammersley_clifford {V S : Type*} [Fintype V] [DecidableEq V] [Zero S]
+    (G : SimpleGraph V) (P : (V → S) → ℝ) (hP : ∀ x, 0 < P x) :
+    IsLocalMarkov G P ↔ IsCliqueGibbs G P := by
   constructor
-  · rintro ⟨ψ, hψ_pos, hloc, hprod⟩
-    refine ⟨fun C x => Real.log (ψ C x), fun C x y hxy => congrArg Real.log (hloc C x y hxy),
-      fun x => ?_⟩
-    dsimp only
-    rw [hprod x, Real.log_prod fun C _ => (hψ_pos C x).ne']
-  · rintro ⟨φ, hloc, hsum⟩
-    refine ⟨fun C x => Real.exp (φ C x), fun C x => Real.exp_pos _,
-      fun C x y hxy => congrArg Real.exp (hloc C x y hxy), fun x => ?_⟩
-    rw [← Real.exp_sum, ← hsum x, Real.exp_log (hpos x)]
+  · intro h_markov
+    let ψ : Finset V → (V → S) → ℝ := fun A x =>
+      ∑ B ∈ A.powerset, (-1 : ℝ) ^ (A.card - B.card) * Real.log (P (restrict B x))
+    refine ⟨ψ, ?_, ?_, ?_⟩
+    · intro C x y hxy
+      refine Finset.sum_congr rfl fun B hB => ?_
+      have h_res : restrict B x = restrict B y := by
+        ext v
+        by_cases hv : v ∈ B
+        · simp [restrict, hv, hxy v (Finset.mem_powerset.mp hB hv)]
+        · simp [restrict, hv]
+      rw [h_res]
+    · intro A hA x
+      simp only [SimpleGraph.isClique_iff, Set.Pairwise] at hA
+      push Not at hA
+      obtain ⟨u, huA, v, hvA, huv, h_not_adj⟩ := hA
+      let A' : Finset V := (A.erase u).erase v
+      have huA' : u ∉ A' := fun h => (Finset.mem_erase.mp (Finset.mem_erase.mp h).2).1 rfl
+      have hvA' : v ∉ A' := fun h => (Finset.mem_erase.mp h).1 rfl
+      have h_pow_split : A.powerset =
+          A'.powerset ∪ A'.powerset.image (insert u) ∪
+            (A'.powerset.image (insert v) ∪ A'.powerset.image (fun B => insert u (insert v B))) := by
+        ext B
+        simp only [Finset.mem_powerset, Finset.mem_union, Finset.mem_image]
+        constructor
+        · intro hB
+          by_cases huB : u ∈ B <;> by_cases hvB : v ∈ B
+          · right; right
+            refine ⟨(B.erase u).erase v, ?_, ?_⟩
+            · exact Finset.erase_subset_erase v (Finset.erase_subset_erase u hB)
+            · rw [Finset.insert_erase (Finset.mem_erase.mpr ⟨huv.symm, hvB⟩),
+                Finset.insert_erase huB]
+          · left; right
+            refine ⟨B.erase u, ?_, Finset.insert_erase huB⟩
+            exact Finset.subset_erase.mpr ⟨Finset.erase_subset_erase u hB, fun h => hvB (Finset.mem_of_mem_erase h)⟩
+          · right; left
+            refine ⟨B.erase v, ?_, Finset.insert_erase hvB⟩
+            exact Finset.erase_subset_erase v (Finset.subset_erase.mpr ⟨hB, huB⟩)
+          · left; left
+            exact Finset.subset_erase.mpr ⟨Finset.subset_erase.mpr ⟨hB, huB⟩, hvB⟩
+        · rintro ((hB | ⟨B', hB', rfl⟩) | (⟨B', hB', rfl⟩ | ⟨B', hB', rfl⟩))
+          · exact hB.trans ((Finset.erase_subset v _).trans (Finset.erase_subset u A))
+          · exact Finset.insert_subset_iff.mpr ⟨huA, hB'.trans ((Finset.erase_subset v _).trans (Finset.erase_subset u A))⟩
+          · exact Finset.insert_subset_iff.mpr ⟨hvA, hB'.trans ((Finset.erase_subset v _).trans (Finset.erase_subset u A))⟩
+          · exact Finset.insert_subset_iff.mpr ⟨huA, Finset.insert_subset_iff.mpr
+              ⟨hvA, hB'.trans ((Finset.erase_subset v _).trans (Finset.erase_subset u A))⟩⟩
+      let f : Finset V → ℝ := fun B => (-1 : ℝ) ^ (A.card - B.card) * Real.log (P (restrict B x))
+      have h_disj1 : Disjoint (A'.powerset) (A'.powerset.image (insert u)) := by
+        rw [Finset.disjoint_left]
+        intro B h1 h2
+        simp only [Finset.mem_powerset, Finset.mem_image] at h1 h2
+        obtain ⟨B', _, rfl⟩ := h2
+        exact huA' (h1 (Finset.mem_insert_self u B'))
+      have h_disj2 : Disjoint (A'.powerset.image (insert v))
+          (A'.powerset.image (fun B => insert u (insert v B))) := by
+        rw [Finset.disjoint_left]
+        intro B h1 h2
+        simp only [Finset.mem_powerset, Finset.mem_image] at h1 h2
+        obtain ⟨B₁, hB1, rfl⟩ := h1
+        obtain ⟨B₂, _, heq⟩ := h2
+        have hu_in : u ∈ insert v B₁ := heq ▸ Finset.mem_insert_self u _
+        rcases Finset.mem_insert.mp hu_in with rfl | huB1
+        · exact huv rfl
+        · exact huA' (hB1 huB1)
+      have h_disj12 : Disjoint (A'.powerset ∪ A'.powerset.image (insert u))
+          (A'.powerset.image (insert v) ∪ A'.powerset.image (fun B => insert u (insert v B))) := by
+        rw [Finset.disjoint_left]
+        intro B h1 h2
+        simp only [Finset.mem_union, Finset.mem_powerset, Finset.mem_image] at h1 h2
+        have hv_in : v ∈ B := by
+          rcases h2 with ⟨B', _, rfl⟩ | ⟨B', _, rfl⟩
+          · exact Finset.mem_insert_self v B'
+          · exact Finset.mem_insert_of_mem (Finset.mem_insert_self v B')
+        rcases h1 with hB | ⟨B', hB', rfl⟩
+        · exact hvA' (hB hv_in)
+        · rcases Finset.mem_insert.mp hv_in with rfl | hvB'
+          · exact huv rfl
+          · exact hvA' (hB' hvB')
+      dsimp only [ψ]
+      change ∑ B ∈ A.powerset, f B = 0
+      rw [h_pow_split, Finset.sum_union h_disj12, Finset.sum_union h_disj1, Finset.sum_union h_disj2]
+      have h_img_u : ∑ B ∈ A'.powerset.image (insert u), f B =
+          ∑ B ∈ A'.powerset, f (insert u B) := by
+        refine Finset.sum_image fun B₁ h1 B₂ h2 heq => ?_
+        have hu1 : u ∉ B₁ := fun h => huA' (Finset.mem_powerset.mp h1 h)
+        have hu2 : u ∉ B₂ := fun h => huA' (Finset.mem_powerset.mp h2 h)
+        have := congr_arg (fun s : Finset V => s.erase u) heq
+        simpa [Finset.erase_insert hu1, Finset.erase_insert hu2] using this
+      have h_img_v : ∑ B ∈ A'.powerset.image (insert v), f B =
+          ∑ B ∈ A'.powerset, f (insert v B) := by
+        refine Finset.sum_image fun B₁ h1 B₂ h2 heq => ?_
+        have hv1 : v ∉ B₁ := fun h => hvA' (Finset.mem_powerset.mp h1 h)
+        have hv2 : v ∉ B₂ := fun h => hvA' (Finset.mem_powerset.mp h2 h)
+        have := congr_arg (fun s : Finset V => s.erase v) heq
+        simpa [Finset.erase_insert hv1, Finset.erase_insert hv2] using this
+      have h_img_uv : ∑ B ∈ A'.powerset.image (fun B => insert u (insert v B)), f B =
+          ∑ B ∈ A'.powerset, f (insert u (insert v B)) := by
+        refine Finset.sum_image fun B₁ h1 B₂ h2 heq => ?_
+        have hu1 : u ∉ B₁ := fun h => huA' (Finset.mem_powerset.mp h1 h)
+        have hu2 : u ∉ B₂ := fun h => huA' (Finset.mem_powerset.mp h2 h)
+        have hv1 : v ∉ B₁ := fun h => hvA' (Finset.mem_powerset.mp h1 h)
+        have hv2 : v ∉ B₂ := fun h => hvA' (Finset.mem_powerset.mp h2 h)
+        have h_er := congr_arg (fun s : Finset V => (s.erase u).erase v) heq
+        have h_ne1 : u ∉ insert v B₁ := fun h => by
+          rcases Finset.mem_insert.mp h with rfl | h
+          · exact huv rfl
+          · exact hu1 h
+        have h_ne2 : u ∉ insert v B₂ := fun h => by
+          rcases Finset.mem_insert.mp h with rfl | h
+          · exact huv rfl
+          · exact hu2 h
+        simpa [Finset.erase_insert h_ne1, Finset.erase_insert h_ne2,
+          Finset.erase_insert hv1, Finset.erase_insert hv2] using h_er
+      rw [h_img_u, h_img_v, h_img_uv, ← Finset.sum_add_distrib, ← Finset.sum_add_distrib,
+        ← Finset.sum_add_distrib]
+      refine Finset.sum_eq_zero fun B hB => ?_
+      have hB_sub : B ⊆ A' := Finset.mem_powerset.mp hB
+      have huB : u ∉ B := fun h => huA' (hB_sub h)
+      have hvB : v ∉ B := fun h => hvA' (hB_sub h)
+      have h_sub_A : insert u (insert v B) ⊆ A :=
+        Finset.insert_subset_iff.mpr ⟨huA, Finset.insert_subset_iff.mpr
+          ⟨hvA, hB_sub.trans ((Finset.erase_subset v _).trans (Finset.erase_subset u A))⟩⟩
+      have h_card_le : B.card + 2 ≤ A.card := by
+        have h_c := Finset.card_le_card h_sub_A
+        have hu_nv : u ∉ insert v B := fun h => by
+          rcases Finset.mem_insert.mp h with rfl | h
+          · exact huv rfl
+          · exact huB h
+        rw [Finset.card_insert_of_notMem hu_nv, Finset.card_insert_of_notMem hvB] at h_c
+        exact h_c
+      have h_card_u : A.card - (insert u B).card = A.card - (B.card + 2) + 1 := by
+        rw [Finset.card_insert_of_notMem huB]
+        omega
+      have h_card_v : A.card - (insert v B).card = A.card - (B.card + 2) + 1 := by
+        rw [Finset.card_insert_of_notMem hvB]
+        omega
+      have h_card_uv : A.card - (insert u (insert v B)).card = A.card - (B.card + 2) := by
+        have hu_nv : u ∉ insert v B := fun h => by
+          rcases Finset.mem_insert.mp h with rfl | h
+          · exact huv rfl
+          · exact huB h
+        rw [Finset.card_insert_of_notMem hu_nv, Finset.card_insert_of_notMem hvB]
+      have h_card_B : A.card - B.card = A.card - (B.card + 2) + 2 := by omega
+      have h_markov_uv := h_markov u (restrict (insert u (insert v B)) x)
+        (restrict (insert u B) x) (by simp [restrict]) (fun w hw => by
+          have hwv : w ≠ v := fun h => h_not_adj (h ▸ hw).symm
+          by_cases hwu : w = u
+          · subst hwu; simp [restrict]
+          · simp [restrict, hwu, hwv])
+      have hu_nv : u ∉ insert v B := fun h => by
+        rcases Finset.mem_insert.mp h with rfl | h
+        · exact huv rfl
+        · exact huB h
+      have h_upd1 : Function.update (restrict (insert u (insert v B)) x) u 0 =
+          restrict (insert v B) x := by
+        rw [restrict_update_eq, Finset.erase_eq_of_notMem hu_nv]
+      have h_upd2 : Function.update (restrict (insert u B) x) u 0 = restrict B x := by
+        rw [restrict_update_eq, Finset.erase_eq_of_notMem huB]
+      rw [h_upd1, h_upd2] at h_markov_uv
+      have h_log_eq : Real.log (P (restrict (insert u (insert v B)) x)) -
+          Real.log (P (restrict (insert v B) x)) =
+          Real.log (P (restrict (insert u B) x)) - Real.log (P (restrict B x)) := by
+        rw [← Real.log_div (hP _).ne' (hP _).ne', ← Real.log_div (hP _).ne' (hP _).ne',
+          h_markov_uv]
+      simp only [f, h_card_B, h_card_u, h_card_v, h_card_uv, pow_add, pow_one, pow_two]
+      linear_combination ((-1 : ℝ) ^ (A.card - (B.card + 2))) * h_log_eq
+    · intro x
+      have h_res : restrict Finset.univ x = x := by
+        ext v; simp [restrict]
+      dsimp only [ψ]
+      rw [mobius_inversion_finset (fun B => Real.log (P (restrict B x))), h_res]
+  · rintro ⟨ψ, hψ_dep, hψ_clique, h_log⟩ v x y hxy_v hxy_adj
+    have h_log_diff : Real.log (P x / P (Function.update x v 0)) =
+        Real.log (P y / P (Function.update y v 0)) := by
+      rw [Real.log_div (hP x).ne' (hP _).ne', Real.log_div (hP y).ne' (hP _).ne',
+        h_log x, h_log (Function.update x v 0), h_log y, h_log (Function.update y v 0),
+        ← Finset.sum_sub_distrib, ← Finset.sum_sub_distrib]
+      refine Finset.sum_congr rfl fun C _ => ?_
+      by_cases hvC : v ∈ C
+      · by_cases hC : G.IsClique (C : Set V)
+        · have h_agree1 : ∀ w ∈ C, x w = y w := fun w hw => by
+            by_cases hwv : w = v
+            · subst hwv; exact hxy_v
+            · exact hxy_adj w (hC hw hvC hwv)
+          have h_agree2 : ∀ w ∈ C, Function.update x v 0 w = Function.update y v 0 w :=
+            fun w hw => by
+              by_cases hwv : w = v
+              · subst hwv; simp
+              · simp [Function.update_of_ne hwv, h_agree1 w hw]
+          rw [hψ_dep C x y h_agree1, hψ_dep C _ _ h_agree2]
+        · rw [hψ_clique C hC x, hψ_clique C hC _, hψ_clique C hC y, hψ_clique C hC _]
+      · have hx_eq : ∀ w ∈ C, x w = Function.update x v 0 w := fun w hw => by
+          have hwv : w ≠ v := fun h => hvC (h ▸ hw)
+          simp [Function.update_of_ne hwv]
+        have hy_eq : ∀ w ∈ C, y w = Function.update y v 0 w := fun w hw => by
+          have hwv : w ≠ v := fun h => hvC (h ▸ hw)
+          simp [Function.update_of_ne hwv]
+        rw [hψ_dep C x _ hx_eq, hψ_dep C y _ hy_eq, sub_self, sub_self]
+    exact Real.log_injOn_pos (div_pos (hP x) (hP _)) (div_pos (hP y) (hP _)) h_log_diff
+
+/-- Product-of-potentials form of the **Hammersley-Clifford theorem**: if `P : (V → S) → ℝ`
+is strictly positive and locally Markov with respect to `G`, then `P x = ∏ C, Real.exp (ψ C x)`
+for clique potentials `ψ`. -/
+theorem hammersley_clifford_prod {V S : Type*} [Fintype V] [DecidableEq V] [Zero S]
+    (G : SimpleGraph V) (P : (V → S) → ℝ) (hP : ∀ x, 0 < P x)
+    (h_markov : IsLocalMarkov G P) :
+    ∃ ψ : Finset V → (V → S) → ℝ,
+      (∀ C x y, (∀ v ∈ C, x v = y v) → ψ C x = ψ C y) ∧
+      (∀ C : Finset V, ¬ G.IsClique (C : Set V) → ∀ x, ψ C x = 0) ∧
+      (∀ x, P x = ∏ C : Finset V, Real.exp (ψ C x)) := by
+  obtain ⟨ψ, h1, h2, h3⟩ := (hammersley_clifford G P hP).mp h_markov
+  refine ⟨ψ, h1, h2, fun x => ?_⟩
+  rw [← Real.exp_log (hP x), h3 x, Real.exp_sum]
 
 end HammersleyClifford
-
-end
