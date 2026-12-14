@@ -446,7 +446,8 @@ lemma norm_exp_I_mul_sub_cubic_le (θ : ℝ) :
   let r₂ : ℝ → ℂ := fun s => r₁ s - Complex.I * (s : ℂ)
   let r₃ : ℝ → ℂ := fun s => r₂ s + (s : ℂ) ^ 2 / 2
   have hr₀_norm : ∀ s : ℝ, ‖r₀ s‖ = 1 := fun s => by
-    simpa [r₀, mul_comm] using Complex.norm_exp_ofReal_mul_I s
+    dsimp only [r₀]
+    rw [mul_comm, Complex.norm_exp_ofReal_mul_I]
   have hr₀_deriv : ∀ s : ℝ, HasDerivAt r₀ (Complex.I * r₀ s) s := by
     intro s
     have h1 : HasDerivAt (fun x : ℝ => Complex.I * (x : ℂ)) Complex.I s := by
@@ -535,7 +536,7 @@ lemma norm_exp_neg_sq_div_two_sub_le {ξ : ℝ} (hξ : |ξ| ≤ 1) :
   have h_real : Complex.exp (-((ξ : ℂ) ^ 2 / 2)) - (1 - (ξ : ℂ) ^ 2 / 2) =
       ((Real.exp (-(ξ ^ 2 / 2)) - (1 - ξ ^ 2 / 2) : ℝ) : ℂ) := by
     push_cast
-    rw [Complex.ofReal_exp]
+    rfl
   rw [h_real, Complex.norm_real, Real.norm_eq_abs]
   have hx0 : 0 ≤ ξ ^ 2 / 2 := by positivity
   have hx1 : ξ ^ 2 / 2 ≤ 1 := by
@@ -545,12 +546,14 @@ lemma norm_exp_neg_sq_div_two_sub_le {ξ : ℝ} (hξ : |ξ| ≤ 1) :
     linarith [Real.add_one_le_exp (-(ξ ^ 2 / 2))]
   have h_ub : Real.exp (-(ξ ^ 2 / 2)) ≤ 1 - ξ ^ 2 / 2 + (ξ ^ 2 / 2) ^ 2 := by
     have h_bound := Real.exp_bound (x := -(ξ ^ 2 / 2)) (n := 2) (by
-      rw [abs_neg, abs_of_nonneg hx0]; exact hx1)
+      rw [abs_neg, abs_of_nonneg hx0]; exact hx1) (by norm_num)
     simp only [Finset.sum_range_succ, Finset.sum_range_zero, zero_add, pow_zero, Nat.factorial_zero,
       Nat.cast_one, div_one, pow_one, Nat.factorial_one] at h_bound
     have h_le : Real.exp (-(ξ ^ 2 / 2)) - (1 + -(ξ ^ 2 / 2)) ≤
-        |-(ξ ^ 2 / 2)| ^ 2 * ((2 + 1) / ((2 : ℕ).factorial * 2)) :=
-      (abs_le.mp h_bound).2
+        |-(ξ ^ 2 / 2)| ^ 2 * ((2 + 1 : ℝ) / ((2 : ℕ).factorial * 2)) := by
+      have h_b := (abs_le.mp h_bound).2
+      norm_num [Nat.factorial] at h_b ⊢
+      linarith
     rw [abs_neg, abs_of_nonneg hx0] at h_le
     norm_num at h_le
     linarith
@@ -577,11 +580,19 @@ lemma norm_prod_sub_prod_le {ι : Type*} (s : Finset ι) (z w : ι → ℂ)
     have h_id : z j * ∏ k ∈ s, z k - w j * ∏ k ∈ s, w k =
         (z j - w j) * ∏ k ∈ s, z k + w j * (∏ k ∈ s, z k - ∏ k ∈ s, w k) := by ring
     rw [h_id]
-    have h_prod_z : ‖∏ k ∈ s, z k‖ ≤ 1 := by
-      calc ‖∏ k ∈ s, z k‖ = ∏ k ∈ s, ‖z k‖ := norm_prod _ _
-        _ ≤ ∏ _k ∈ s, (1 : ℝ) := Finset.prod_le_prod (fun k _ => norm_nonneg _)
-            fun k hk => hz k (Finset.mem_insert_of_mem hk)
-        _ = 1 := by simp
+    have h_prod_le_one : ∀ u : Finset ι, (∀ k ∈ u, ‖z k‖ ≤ 1) → ‖∏ k ∈ u, z k‖ ≤ 1 := by
+      intro u hu
+      induction u using Finset.induction_on with
+      | empty => simp
+      | @insert a t hat iht =>
+        rw [Finset.prod_insert hat, norm_mul]
+        have ha := hu a (Finset.mem_insert_self a t)
+        have ht := iht fun k hk => hu k (Finset.mem_insert_of_mem hk)
+        nlinarith [norm_nonneg (z a), norm_nonneg (∏ k ∈ t, z k)]
+    have h_prod_z : ‖∏ k ∈ s, z k‖ ≤ 1 :=
+      h_prod_le_one s fun k hk => hz k (Finset.mem_insert_of_mem hk)
+    have h_ih := ih (fun k hk => hz k (Finset.mem_insert_of_mem hk))
+      (fun k hk => hw k (Finset.mem_insert_of_mem hk))
     calc ‖(z j - w j) * ∏ k ∈ s, z k + w j * (∏ k ∈ s, z k - ∏ k ∈ s, w k)‖
         ≤ ‖(z j - w j) * ∏ k ∈ s, z k‖ + ‖w j * (∏ k ∈ s, z k - ∏ k ∈ s, w k)‖ :=
           norm_add_le _ _
@@ -590,10 +601,7 @@ lemma norm_prod_sub_prod_le {ι : Type*} (s : Finset ι) (z w : ι → ℂ)
       _ ≤ ‖z j - w j‖ * 1 + 1 * ‖∏ k ∈ s, z k - ∏ k ∈ s, w k‖ := by
           gcongr
           exact hw j (Finset.mem_insert_self j s)
-      _ ≤ ‖z j - w j‖ + ∑ k ∈ s, ‖z k - w k‖ := by
-          simpa using add_le_add_left
-            (ih (fun k hk => hz k (Finset.mem_insert_of_mem hk))
-              (fun k hk => hw k (Finset.mem_insert_of_mem hk))) _
+      _ ≤ ‖z j - w j‖ + ∑ k ∈ s, ‖z k - w k‖ := by linarith [h_ih]
 
 /-- Finite-dimensional convergence of characteristic functions in Donsker's invariance
 principle: for i.i.d. mean-zero unit-variance random variables `X` with finite fourth moment,
@@ -622,7 +630,6 @@ theorem scaledWalk_fidi_charFun_tendsto {Ω : Type*} {mΩ : MeasurableSpace Ω} 
       have : X 0 ω ^ 4 = (X 0 ω ^ 2) ^ 2 := by ring
       rw [this]; positivity
     simp only [Real.norm_eq_abs, Pi.add_apply]
-    rw [abs_of_nonneg (add_nonneg h_pow4_nonneg zero_le_one)]
     rcases le_or_gt |X 0 ω| 1 with h1 | h1
     · linarith
     · have h4 : |X 0 ω| ≤ |X 0 ω| ^ 4 := by
@@ -642,7 +649,6 @@ theorem scaledWalk_fidi_charFun_tendsto {Ω : Type*} {mΩ : MeasurableSpace Ω} 
       have : X 0 ω ^ 4 = (X 0 ω ^ 2) ^ 2 := by ring
       rw [this]; positivity
     simp only [Real.norm_eq_abs, abs_pow, Pi.add_apply]
-    rw [abs_of_nonneg (add_nonneg h_pow4_nonneg zero_le_one)]
     rcases le_or_gt |X 0 ω| 1 with h1 | h1
     · nlinarith [pow_le_pow_left₀ (abs_nonneg _) h1 2]
     · have h4 : |X 0 ω| ^ 2 ≤ |X 0 ω| ^ 4 := pow_le_pow_right₀ h1.le (by norm_num)
@@ -658,7 +664,6 @@ theorem scaledWalk_fidi_charFun_tendsto {Ω : Type*} {mΩ : MeasurableSpace Ω} 
       have : X 0 ω ^ 4 = (X 0 ω ^ 2) ^ 2 := by ring
       rw [this]; positivity
     simp only [Real.norm_eq_abs, abs_pow, abs_abs, Pi.add_apply]
-    rw [abs_of_nonneg (add_nonneg h_pow4_nonneg zero_le_one)]
     rcases le_or_gt |X 0 ω| 1 with h1 | h1
     · linarith [pow_le_pow_left₀ (abs_nonneg _) h1 3]
     · have h4 : |X 0 ω| ^ 3 ≤ |X 0 ω| ^ 4 := pow_le_pow_right₀ h1.le (by norm_num)
@@ -675,16 +680,416 @@ theorem scaledWalk_fidi_charFun_tendsto {Ω : Type*} {mΩ : MeasurableSpace Ω} 
           norm_integral_le_integral_norm _
       _ = ∫ _ω, (1 : ℝ) ∂P := by
           refine integral_congr_ae (Eventually.of_forall fun ω => ?_)
+          dsimp only
           have h_eq : Complex.I * (ξ : ℂ) * (X 0 ω : ℂ) = ((ξ * X 0 ω : ℝ) : ℂ) * Complex.I := by
             push_cast; ring
           rw [h_eq, Complex.norm_exp_ofReal_mul_I]
       _ = 1 := by simp
   have hφ_taylor : ∀ ξ : ℝ, ‖φ ξ - (1 - (ξ : ℂ) ^ 2 / 2)‖ ≤ |ξ| ^ 3 * M₃ := by
     intro ξ
+    have h_exp_meas : Measurable (fun ω => Complex.exp (Complex.I * (ξ : ℂ) * (X 0 ω : ℂ))) :=
+      (measurable_const.mul (Complex.continuous_ofReal.measurable.comp (h_meas 0))).cexp
     have h_exp_int : Integrable (fun ω => Complex.exp (Complex.I * (ξ : ℂ) * (X 0 ω : ℂ))) P := by
-      refine Integrable.of_mem_Icc (a := 0) (b := 0) ?_ ?_ |>.mono' ?_ ?_
-      all_goals sorry
-    sorry
-  sorry
+      refine (integrable_const (1 : ℝ)).mono' h_exp_meas.aestronglyMeasurable
+        (Eventually.of_forall fun ω => ?_)
+      have h_eq : Complex.I * (ξ : ℂ) * (X 0 ω : ℂ) = ((ξ * X 0 ω : ℝ) : ℂ) * Complex.I := by
+        push_cast; ring
+      rw [h_eq, Complex.norm_exp_ofReal_mul_I]
+    have h_c1 : Integrable (fun ω => Complex.I * (ξ : ℂ) * (X 0 ω : ℂ)) P := by
+      have : Integrable (fun ω => (X 0 ω : ℂ)) P :=
+        Complex.ofRealCLM.integrable_comp h_int_abs1
+      simpa [mul_assoc] using this.const_mul (Complex.I * (ξ : ℂ))
+    have h_c2 : Integrable (fun ω => ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2) P := by
+      have : Integrable (fun ω => ((X 0 ω ^ 2 : ℝ) : ℂ)) P :=
+        Complex.ofRealCLM.integrable_comp h_int_sq
+      have h_eq : (fun ω => ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2) =
+          fun ω => ((ξ : ℂ) ^ 2 / 2) * ((X 0 ω ^ 2 : ℝ) : ℂ) := by
+        ext ω; push_cast; ring
+      rw [h_eq]
+      exact this.const_mul _
+    have h_1c1 : Integrable (fun ω => 1 + Complex.I * (ξ : ℂ) * (X 0 ω : ℂ)) P :=
+      (integrable_const (1 : ℂ)).add h_c1
+    have h_poly_int : Integrable (fun ω =>
+        1 + Complex.I * (ξ : ℂ) * (X 0 ω : ℂ) - ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2) P :=
+      h_1c1.sub h_c2
+    have h_poly_integral :
+        ∫ ω, (1 + Complex.I * (ξ : ℂ) * (X 0 ω : ℂ) -
+          ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2) ∂P = 1 - (ξ : ℂ) ^ 2 / 2 := by
+      rw [integral_sub h_1c1 h_c2, integral_add (integrable_const (1 : ℂ)) h_c1]
+      have h1 : ∫ _ω, (1 : ℂ) ∂P = 1 := by simp
+      have h2 : ∫ ω, Complex.I * (ξ : ℂ) * (X 0 ω : ℂ) ∂P = 0 := by
+        have : (fun ω => Complex.I * (ξ : ℂ) * (X 0 ω : ℂ)) =
+            fun ω => (Complex.I * (ξ : ℂ)) * (X 0 ω : ℂ) := by ext ω; ring
+        rw [this, integral_const_mul, integral_complex_ofReal, h_mean, Complex.ofReal_zero, mul_zero]
+      have h3 : ∫ ω, ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2 ∂P = (ξ : ℂ) ^ 2 / 2 := by
+        have : (fun ω => ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2) =
+            fun ω => ((ξ : ℂ) ^ 2 / 2) * ((X 0 ω ^ 2 : ℝ) : ℂ) := by
+          ext ω; push_cast; ring
+        rw [this, integral_const_mul, integral_complex_ofReal, h_var, Complex.ofReal_one, mul_one]
+      rw [h1, h2, h3]
+      ring
+    rw [← h_poly_integral, ← integral_sub h_exp_int h_poly_int]
+    calc ‖∫ ω, (Complex.exp (Complex.I * (ξ : ℂ) * (X 0 ω : ℂ)) -
+            (1 + Complex.I * (ξ : ℂ) * (X 0 ω : ℂ) -
+              ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2)) ∂P‖
+        ≤ ∫ ω, ‖Complex.exp (Complex.I * (ξ : ℂ) * (X 0 ω : ℂ)) -
+            (1 + Complex.I * (ξ : ℂ) * (X 0 ω : ℂ) -
+              ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2)‖ ∂P :=
+          norm_integral_le_integral_norm _
+      _ ≤ ∫ ω, |ξ| ^ 3 * |X 0 ω| ^ 3 ∂P := by
+          refine integral_mono_of_nonneg (Eventually.of_forall fun ω => norm_nonneg _)
+            (h_int_abs3.const_mul _) (Eventually.of_forall fun ω => ?_)
+          have h_bnd := norm_exp_I_mul_sub_cubic_le (ξ * X 0 ω)
+          have h_lhs : Complex.exp (Complex.I * ((ξ * X 0 ω : ℝ) : ℂ)) -
+              (1 + Complex.I * ((ξ * X 0 ω : ℝ) : ℂ) - ((ξ * X 0 ω : ℝ) : ℂ) ^ 2 / 2) =
+              Complex.exp (Complex.I * (ξ : ℂ) * (X 0 ω : ℂ)) -
+              (1 + Complex.I * (ξ : ℂ) * (X 0 ω : ℂ) - ((ξ : ℂ) * (X 0 ω : ℂ)) ^ 2 / 2) := by
+            congr 2 <;> push_cast <;> ring
+          rw [h_lhs] at h_bnd
+          refine h_bnd.trans_eq ?_
+          rw [abs_mul, mul_pow]
+      _ = |ξ| ^ 3 * M₃ := integral_const_mul _ _
+  -- Express the characteristic function as a product `∏ k : Fin n, φ (c n k / √n)`
+  let Δ : ℕ → Fin d → ℕ → ℝ := fun n j k =>
+    hatWeight n k (t j.succ) - hatWeight n k (t j.castSucc)
+  let c : ℕ → ℕ → ℝ := fun n k => ∑ j : Fin d, u j * Δ n j k
+  have hΔ_nonneg : ∀ n j k, 0 ≤ Δ n j k := fun n j k =>
+    sub_nonneg.mpr (hatWeight_mono n k (ht_mono (Fin.castSucc_le_succ j)))
+  have hΔ_sum_j : ∀ n k, ∑ j : Fin d, Δ n j k ≤ 1 := fun n k => by
+    have h_tele_gen : ∀ (m : ℕ) (f : Fin (m + 1) → ℝ),
+        ∑ j : Fin m, (f j.succ - f j.castSucc) = f (Fin.last m) - f 0 := by
+      intro m f
+      induction m with
+      | zero => simp
+      | succ m ih =>
+        rw [Fin.sum_univ_castSucc]
+        have h_eq_succ : ∀ i : Fin m, f i.castSucc.succ = f i.succ.castSucc :=
+          fun i => congrArg f (Fin.ext rfl)
+        simp_rw [h_eq_succ]
+        rw [ih (fun i => f i.castSucc)]
+        have h_last : (Fin.last m).succ = Fin.last (m + 1) := Fin.succ_last m
+        have h_zero : (0 : Fin (m + 1)).castSucc = (0 : Fin (m + 2)) := rfl
+        rw [h_last, h_zero]
+        ring
+    have h_tele := h_tele_gen d (fun i => hatWeight n k (t i))
+    dsimp only [Δ]
+    rw [h_tele]
+    linarith [hatWeight_le_one n k (t (Fin.last d)), hatWeight_nonneg n k (t 0)]
+  let U : ℝ := ∑ j : Fin d, |u j|
+  have hU_nonneg : 0 ≤ U := Finset.sum_nonneg fun j _ => abs_nonneg _
+  have hc_bound : ∀ n k, |c n k| ≤ U := fun n k => by
+    calc |∑ j : Fin d, u j * Δ n j k|
+        ≤ ∑ j : Fin d, |u j * Δ n j k| := Finset.abs_sum_le_sum_abs _ _
+      _ = ∑ j : Fin d, |u j| * Δ n j k := by
+          refine Finset.sum_congr rfl fun j _ => ?_
+          rw [abs_mul, abs_of_nonneg (hΔ_nonneg n j k)]
+      _ ≤ ∑ j : Fin d, |u j| * 1 := by
+          refine Finset.sum_le_sum fun j _ => mul_le_mul_of_nonneg_left ?_ (abs_nonneg _)
+          calc Δ n j k ≤ ∑ j' : Fin d, Δ n j' k :=
+                Finset.single_le_sum (fun j' _ => hΔ_nonneg n j' k) (Finset.mem_univ j)
+            _ ≤ 1 := hΔ_sum_j n k
+      _ = U := by simp [U]
+  have h_char_eq : ∀ {n : ℕ}, 1 ≤ n →
+      (∫ ω, Complex.exp (Complex.I * ∑ j : Fin d,
+        (u j : ℂ) * ((scaledWalk X n (t j.succ) ω : ℂ) -
+          (scaledWalk X n (t j.castSucc) ω : ℂ))) ∂P) =
+      ∏ k : Fin n, φ (c n k / Real.sqrt n) := by
+    intro n hn
+    have h_alg : ∀ ω, Complex.exp (Complex.I * ∑ j : Fin d,
+        (u j : ℂ) * ((scaledWalk X n (t j.succ) ω : ℂ) -
+          (scaledWalk X n (t j.castSucc) ω : ℂ))) =
+        ∏ k : Fin n, Complex.exp (Complex.I * ((c n k / Real.sqrt n : ℝ) : ℂ) * (X k ω : ℂ)) := by
+      intro ω
+      rw [← Complex.exp_sum]
+      congr 1
+      simp only [scaledWalk, c, Δ]
+      push_cast
+      simp only [div_eq_mul_inv, ← sub_mul, ← Finset.sum_sub_distrib,
+        Finset.mul_sum, Finset.sum_mul]
+      rw [Finset.sum_comm]
+      refine Finset.sum_congr rfl fun k _ => ?_
+      refine Finset.sum_congr rfl fun j _ => ?_
+      ring
+    simp_rw [h_alg]
+    let Xn : Fin n → Ω → ℝ := fun k => X k
+    have h_indep_fin : iIndepFun Xn P := h_indep.precomp Fin.val_injective
+    have h_prod := ProbabilityTheory.iIndepFun.integral_fun_prod_comp
+      (ι := Fin n) (X := Xn)
+      (f := fun k (x : ℝ) => Complex.exp (Complex.I * ((c n k / Real.sqrt n : ℝ) : ℂ) * (x : ℂ)))
+      h_indep_fin
+      (fun k : Fin n => (h_meas k).aemeasurable)
+      (fun k : Fin n =>
+        (Continuous.cexp (continuous_const.mul Complex.continuous_ofReal)).aestronglyMeasurable)
+    dsimp only [Xn] at h_prod
+    rw [h_prod]
+    refine Finset.prod_congr rfl fun k _ => ?_
+    have h_id_k : IdentDistrib
+        (fun ω => Complex.exp (Complex.I * ((c n k / Real.sqrt n : ℝ) : ℂ) * (X k ω : ℂ)))
+        (fun ω => Complex.exp (Complex.I * ((c n k / Real.sqrt n : ℝ) : ℂ) * (X 0 ω : ℂ))) P P :=
+      (h_ident k).comp (by fun_prop : Measurable fun x : ℝ =>
+        Complex.exp (Complex.I * ((c n k / Real.sqrt n : ℝ) : ℂ) * (x : ℂ)))
+    exact h_id_k.integral_eq
+  -- Convergence of the variance sum `∑ k : Fin n, c n k ^ 2 / n`
+  have h_var_sum_tendsto :
+      Tendsto (fun n : ℕ => ∑ k : Fin n, c n k ^ 2 / (n : ℝ))
+        atTop (𝓝 (∑ j : Fin d, u j ^ 2 * (t j.succ - t j.castSucc))) := by
+    have h_bound_var : ∀ {n : ℕ}, 1 ≤ n →
+        |∑ k : Fin n, c n k ^ 2 / (n : ℝ) -
+          ∑ j : Fin d, u j ^ 2 * (t j.succ - t j.castSucc)| ≤
+        ((d : ℝ) + 1) * (2 * U ^ 2) / (n : ℝ) := by
+      intro n hn
+      have hn_pos : (0 : ℝ) < n := by exact_mod_cast hn
+      have h_target_eq : ∑ j : Fin d, u j ^ 2 * (t j.succ - t j.castSucc) =
+          ∑ k : Fin n, (∑ j : Fin d, u j ^ 2 * Δ n j k) / (n : ℝ) := by
+        rw [← Finset.sum_div, Finset.sum_comm]
+        simp_rw [← Finset.mul_sum]
+        have h_sum_Δ : ∀ j : Fin d, ∑ k : Fin n, Δ n j k = (t j.succ - t j.castSucc) * n := by
+          intro j
+          simp only [Δ,
+            sum_hatWeight_diff n (ht0.trans (ht_mono (Fin.zero_le _)))
+              (ht_mono (Fin.castSucc_le_succ j))
+              ((ht_mono (Fin.le_last _)).trans ht1)]
+        simp_rw [h_sum_Δ, ← mul_assoc, ← Finset.sum_mul, mul_div_cancel_right₀ _ hn_pos.ne']
+      rw [h_target_eq, ← Finset.sum_sub_distrib]
+      simp_rw [← sub_div]
+      rw [← Finset.sum_div, abs_div, abs_of_pos hn_pos]
+      refine div_le_div_of_nonneg_right ?_ hn_pos.le
+      let bad_i : Fin (d + 1) → Finset (Fin n) := fun i =>
+        Finset.univ.filter fun k : Fin n => (k : ℝ) < t i * n ∧ t i * n < (k : ℝ) + 1
+      let bad : Finset (Fin n) := Finset.univ.biUnion bad_i
+      have h_bad_card_i : ∀ i : Fin (d + 1), (bad_i i).card ≤ 1 := by
+        intro i
+        rw [Finset.card_le_one]
+        intro k₁ hk₁ k₂ hk₂
+        simp only [bad_i, Finset.mem_filter, Finset.mem_univ, true_and] at hk₁ hk₂
+        by_contra hne
+        rcases lt_or_gt_of_ne hne with hlt | hlt
+        · have : (k₁ : ℝ) + 1 ≤ (k₂ : ℝ) := by exact_mod_cast hlt
+          linarith [hk₁.2, hk₂.1]
+        · have : (k₂ : ℝ) + 1 ≤ (k₁ : ℝ) := by exact_mod_cast hlt
+          linarith [hk₂.2, hk₁.1]
+      have h_bad_card : (bad.card : ℝ) ≤ (d : ℝ) + 1 := by
+        have h1 : bad.card ≤ d + 1 := by
+          calc bad.card ≤ ∑ i : Fin (d + 1), (bad_i i).card := Finset.card_biUnion_le
+            _ ≤ ∑ _i : Fin (d + 1), 1 := Finset.sum_le_sum fun i _ => h_bad_card_i i
+            _ = d + 1 := by simp
+        exact_mod_cast h1
+      have h_good_eq : ∀ k : Fin n, k ∉ bad →
+          c n k ^ 2 - ∑ j : Fin d, u j ^ 2 * Δ n j k = 0 := by
+        intro k hk
+        have h_hat_01 : ∀ i : Fin (d + 1),
+            hatWeight n k (t i) = 0 ∨ hatWeight n k (t i) = 1 := by
+          intro i
+          have h_not : ¬ ((k : ℝ) < t i * n ∧ t i * n < (k : ℝ) + 1) := by
+            intro h
+            apply hk
+            exact Finset.mem_biUnion.mpr ⟨i, Finset.mem_univ i, by
+              simpa [bad_i] using h⟩
+          rcases le_or_gt (t i * n) (k : ℝ) with hle | hlt
+          · left
+            simp [hatWeight, min_eq_right (by linarith : t i * n - k ≤ 1),
+              max_eq_left (by linarith : t i * n - k ≤ 0)]
+          · right
+            have hge : (k : ℝ) + 1 ≤ t i * n := by
+              by_contra h_lt
+              push Not at h_lt
+              exact h_not ⟨hlt, h_lt⟩
+            simp [hatWeight, min_eq_left (by linarith : 1 ≤ t i * n - k)]
+        have hΔ_01 : ∀ j : Fin d, Δ n j k = 0 ∨ Δ n j k = 1 := by
+          intro j
+          rcases h_hat_01 j.succ with h1 | h1 <;> rcases h_hat_01 j.castSucc with h0 | h0
+          · left; simp [Δ, h1, h0]
+          · exfalso
+            have h_le : hatWeight n k (t j.castSucc) ≤ hatWeight n k (t j.succ) :=
+              hatWeight_mono n k (ht_mono (Fin.castSucc_le_succ j))
+            linarith
+          · right; simp [Δ, h1, h0]
+          · left; simp [Δ, h1, h0]
+        have h_cross : ∀ j₁ j₂ : Fin d, j₁ ≠ j₂ → Δ n j₁ k * Δ n j₂ k = 0 := by
+          intro j₁ j₂ hj_ne
+          have h_sum := hΔ_sum_j n k
+          rcases hΔ_01 j₁ with h1 | h1 <;> rcases hΔ_01 j₂ with h2 | h2
+          · simp [h1]
+          · simp [h1]
+          · simp [h2]
+          · exfalso
+            have h2_le : Δ n j₁ k + Δ n j₂ k ≤ ∑ j : Fin d, Δ n j k :=
+              Finset.add_le_sum (fun j _ => hΔ_nonneg n j k) (Finset.mem_univ j₁)
+                (Finset.mem_univ j₂) hj_ne
+            linarith
+        have hc_sq : c n k ^ 2 = ∑ j : Fin d, u j ^ 2 * Δ n j k := by
+          simp only [c, sq, Finset.sum_mul, Finset.mul_sum]
+          rw [Finset.sum_comm]
+          refine Finset.sum_congr rfl fun j₁ _ => ?_
+          rw [← Finset.add_sum_erase _ _ (Finset.mem_univ j₁)]
+          have h_rest : ∑ j₂ ∈ Finset.univ.erase j₁, u j₁ * Δ n j₁ k * (u j₂ * Δ n j₂ k) = 0 := by
+            refine Finset.sum_eq_zero fun j₂ hj₂ => ?_
+            have hne : j₁ ≠ j₂ := (Finset.ne_of_mem_erase hj₂).symm
+            calc u j₁ * Δ n j₁ k * (u j₂ * Δ n j₂ k)
+                = u j₁ * u j₂ * (Δ n j₁ k * Δ n j₂ k) := by ring
+              _ = 0 := by rw [h_cross j₁ j₂ hne, mul_zero]
+          rw [h_rest, add_zero]
+          rcases hΔ_01 j₁ with h1 | h1 <;> simp [h1]
+        linarith
+      have h_term_bound : ∀ k : Fin n,
+          |c n k ^ 2 - ∑ j : Fin d, u j ^ 2 * Δ n j k| ≤ 2 * U ^ 2 := by
+        intro k
+        have h1 : |c n k ^ 2| ≤ U ^ 2 := by
+          rw [abs_pow]
+          exact pow_le_pow_left₀ (abs_nonneg _) (hc_bound n k) 2
+        have h2 : |∑ j : Fin d, u j ^ 2 * Δ n j k| ≤ U ^ 2 := by
+          calc |∑ j : Fin d, u j ^ 2 * Δ n j k|
+              ≤ ∑ j : Fin d, |u j ^ 2 * Δ n j k| := Finset.abs_sum_le_sum_abs _ _
+            _ = ∑ j : Fin d, |u j| ^ 2 * Δ n j k := by
+                refine Finset.sum_congr rfl fun j _ => ?_
+                rw [abs_mul, abs_pow, abs_of_nonneg (hΔ_nonneg n j k)]
+            _ ≤ ∑ j : Fin d, |u j| ^ 2 * 1 := by
+                refine Finset.sum_le_sum fun j _ => mul_le_mul_of_nonneg_left ?_ (sq_nonneg _)
+                calc Δ n j k ≤ ∑ j' : Fin d, Δ n j' k :=
+                      Finset.single_le_sum (fun j' _ => hΔ_nonneg n j' k) (Finset.mem_univ j)
+                  _ ≤ 1 := hΔ_sum_j n k
+            _ ≤ (∑ j : Fin d, |u j|) ^ 2 := by
+                simpa using Finset.sum_sq_le_sq_sum_of_nonneg fun j _ => abs_nonneg (u j)
+            _ = U ^ 2 := rfl
+        calc |c n k ^ 2 - ∑ j : Fin d, u j ^ 2 * Δ n j k|
+            ≤ |c n k ^ 2| + |∑ j : Fin d, u j ^ 2 * Δ n j k| := abs_sub _ _
+          _ ≤ U ^ 2 + U ^ 2 := add_le_add h1 h2
+          _ = 2 * U ^ 2 := by ring
+      calc |∑ k : Fin n, (c n k ^ 2 - ∑ j : Fin d, u j ^ 2 * Δ n j k)|
+          ≤ ∑ k : Fin n, |c n k ^ 2 - ∑ j : Fin d, u j ^ 2 * Δ n j k| :=
+            Finset.abs_sum_le_sum_abs _ _
+        _ = ∑ k ∈ bad, |c n k ^ 2 - ∑ j : Fin d, u j ^ 2 * Δ n j k| := by
+            rw [← Finset.sum_subset (Finset.subset_univ bad)]
+            intro k _ hk
+            rw [h_good_eq k hk, abs_zero]
+        _ ≤ ∑ _k ∈ bad, (2 * U ^ 2) := Finset.sum_le_sum fun k _ => h_term_bound k
+        _ = (bad.card : ℝ) * (2 * U ^ 2) := by simp
+        _ ≤ ((d : ℝ) + 1) * (2 * U ^ 2) := mul_le_mul_of_nonneg_right h_bad_card (by positivity)
+    have h_const_tendsto :
+        Tendsto (fun n : ℕ => ((d : ℝ) + 1) * (2 * U ^ 2) / (n : ℝ)) atTop (𝓝 0) :=
+      tendsto_const_nhds.div_atTop tendsto_natCast_atTop_atTop
+    rw [Metric.tendsto_atTop] at h_const_tendsto ⊢
+    intro ε hε
+    obtain ⟨N₁, hN₁⟩ := h_const_tendsto ε hε
+    refine ⟨max N₁ 1, fun n hn => ?_⟩
+    have hn1 : 1 ≤ n := le_trans (le_max_right N₁ 1) hn
+    have h_b := h_bound_var hn1
+    have h_c := hN₁ n (le_trans (le_max_left N₁ 1) hn)
+    rw [Real.dist_eq, sub_zero, abs_of_nonneg (by positivity)] at h_c
+    rw [Real.dist_eq]
+    exact h_b.trans_lt h_c
+  -- Combine `∏ k, φ (c n k / √n) - ∏ k, exp (-(c n k / √n)^2 / 2) → 0` with `h_var_sum_tendsto`
+  have h_exp_tendsto :
+      Tendsto (fun n : ℕ => Complex.exp (-(1 / 2 : ℂ) * ∑ k : Fin n, (c n k : ℂ) ^ 2 / (n : ℂ)))
+        atTop (𝓝 (Complex.exp (-(1 / 2 : ℂ) * ∑ j : Fin d,
+          (u j : ℂ) ^ 2 * ((t j.succ : ℂ) - (t j.castSucc : ℂ))))) := by
+    have h_cast : Tendsto (fun n : ℕ =>
+        -(1 / 2 : ℂ) * ∑ k : Fin n, (c n k : ℂ) ^ 2 / (n : ℂ))
+        atTop (𝓝 (-(1 / 2 : ℂ) * ∑ j : Fin d,
+          (u j : ℂ) ^ 2 * ((t j.succ : ℂ) - (t j.castSucc : ℂ)))) := by
+      have h_eq_lim : (∑ j : Fin d, (u j : ℂ) ^ 2 * ((t j.succ : ℂ) - (t j.castSucc : ℂ))) =
+          ((∑ j : Fin d, u j ^ 2 * (t j.succ - t j.castSucc) : ℝ) : ℂ) := by
+        push_cast; rfl
+      rw [h_eq_lim]
+      have h_cast' := (tendsto_const_nhds (x := -(1 / 2 : ℂ))).mul
+        (Complex.continuous_ofReal.continuousAt.tendsto.comp h_var_sum_tendsto)
+      simpa [Complex.ofReal_sum] using h_cast'
+    exact Complex.continuous_exp.continuousAt.tendsto.comp h_cast
+  have h_diff_tendsto :
+      Tendsto (fun n : ℕ =>
+        (∫ ω, Complex.exp (Complex.I * ∑ j : Fin d,
+          (u j : ℂ) * ((scaledWalk X n (t j.succ) ω : ℂ) -
+            (scaledWalk X n (t j.castSucc) ω : ℂ))) ∂P) -
+        Complex.exp (-(1 / 2 : ℂ) * ∑ k : Fin n, (c n k : ℂ) ^ 2 / (n : ℂ)))
+        atTop (𝓝 0) := by
+    have h_cub_tendsto : Tendsto (fun n : ℕ => (M₃ + 1) * U ^ 3 / Real.sqrt n) atTop (𝓝 0) :=
+      tendsto_const_nhds.div_atTop (Real.tendsto_sqrt_atTop.comp tendsto_natCast_atTop_atTop)
+    rw [Metric.tendsto_atTop] at h_cub_tendsto ⊢
+    intro ε hε
+    obtain ⟨N₁, hN₁⟩ := h_cub_tendsto ε hε
+    have h_ev : ∀ᶠ n : ℕ in atTop, max U 1 ≤ Real.sqrt n :=
+      (Real.tendsto_sqrt_atTop.comp tendsto_natCast_atTop_atTop).eventually
+        (Filter.eventually_ge_atTop (max U 1))
+    obtain ⟨N₂, hN₂⟩ := Filter.eventually_atTop.mp h_ev
+    refine ⟨max (max N₁ N₂) 1, fun n hn => ?_⟩
+    have hn1 : 1 ≤ n := le_trans (le_max_right _ 1) hn
+    have hn_N₁ : N₁ ≤ n := le_trans (le_trans (le_max_left _ _) (le_max_left _ _)) hn
+    have hn_N₂ : N₂ ≤ n := le_trans (le_trans (le_max_right _ _) (le_max_left _ _)) hn
+    have h_sqrt_ge : max U 1 ≤ Real.sqrt n := hN₂ n hn_N₂
+    have h_sqrt_pos : 0 < Real.sqrt n := lt_of_lt_of_le (by positivity) h_sqrt_ge
+    rw [h_char_eq hn1]
+    have h_exp_prod :
+        Complex.exp (-(1 / 2 : ℂ) * ∑ k : Fin n, (c n k : ℂ) ^ 2 / (n : ℂ)) =
+        ∏ k : Fin n, Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2) := by
+      rw [← Complex.exp_sum]
+      congr 1
+      push_cast
+      rw [Finset.mul_sum]
+      refine Finset.sum_congr rfl fun k _ => ?_
+      have hn_nonneg : (0 : ℝ) ≤ n := Nat.cast_nonneg n
+      have h_sq : ((Real.sqrt n : ℂ) ^ 2) = (n : ℂ) := by
+        simp [← Complex.ofReal_pow, Real.sq_sqrt hn_nonneg]
+      field_simp [h_sqrt_pos.ne']
+      rw [h_sq]
+    rw [h_exp_prod, dist_zero_right]
+    have h_w_norm : ∀ k : Fin n,
+        ‖Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2)‖ ≤ 1 := by
+      intro k
+      have h_eq : -((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2 =
+          ((-(c n k / Real.sqrt n) ^ 2 / 2 : ℝ) : ℂ) := by
+        push_cast; ring
+      rw [h_eq, Complex.norm_exp_ofReal]
+      exact Real.exp_le_one_iff.mpr (by linarith [sq_nonneg (c n k / Real.sqrt n)])
+    have h_prod_bnd := norm_prod_sub_prod_le Finset.univ
+      (fun k : Fin n => φ (c n k / Real.sqrt n))
+      (fun k : Fin n => Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2))
+      (fun k _ => hφ_norm _) (fun k _ => h_w_norm k)
+    have h_term_bnd : ∀ k : Fin n,
+        ‖φ (c n k / Real.sqrt n) -
+          Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2)‖ ≤
+        (M₃ + 1) * (U / Real.sqrt n) ^ 3 := by
+      intro k
+      have hξ_le_U : |c n k / Real.sqrt n| ≤ U / Real.sqrt n := by
+        rw [abs_div, abs_of_pos h_sqrt_pos]
+        exact div_le_div_of_nonneg_right (hc_bound n k) h_sqrt_pos.le
+      have hξ_le_1 : |c n k / Real.sqrt n| ≤ 1 := by
+        refine hξ_le_U.trans ?_
+        rw [div_le_one h_sqrt_pos]
+        exact le_trans (le_max_left U 1) h_sqrt_ge
+      have h1 := hφ_taylor (c n k / Real.sqrt n)
+      have h2 := norm_exp_neg_sq_div_two_sub_le hξ_le_1
+      calc ‖φ (c n k / Real.sqrt n) -
+              Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2)‖
+          = ‖(φ (c n k / Real.sqrt n) - (1 - ((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2)) -
+              (Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2) -
+                (1 - ((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2))‖ := by
+            congr 1; ring
+        _ ≤ ‖φ (c n k / Real.sqrt n) - (1 - ((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2)‖ +
+            ‖Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2) -
+              (1 - ((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2)‖ := norm_sub_le _ _
+        _ ≤ |c n k / Real.sqrt n| ^ 3 * M₃ + |c n k / Real.sqrt n| ^ 3 :=
+            add_le_add h1 (by simpa [neg_div] using h2)
+        _ = (M₃ + 1) * |c n k / Real.sqrt n| ^ 3 := by ring
+        _ ≤ (M₃ + 1) * (U / Real.sqrt n) ^ 3 := by
+            apply mul_le_mul_of_nonneg_left _ (by positivity)
+            exact pow_le_pow_left₀ (abs_nonneg _) hξ_le_U 3
+    have h_sum_bnd : ∑ k : Fin n,
+        ‖φ (c n k / Real.sqrt n) -
+          Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2)‖ ≤
+        (M₃ + 1) * U ^ 3 / Real.sqrt n := by
+      calc ∑ k : Fin n,
+              ‖φ (c n k / Real.sqrt n) -
+                Complex.exp (-((c n k / Real.sqrt n : ℝ) : ℂ) ^ 2 / 2)‖
+          ≤ ∑ _k : Fin n, (M₃ + 1) * (U / Real.sqrt n) ^ 3 :=
+            Finset.sum_le_sum fun k _ => h_term_bnd k
+        _ = (n : ℝ) * ((M₃ + 1) * (U / Real.sqrt n) ^ 3) := by simp
+        _ = Real.sqrt n ^ 2 * ((M₃ + 1) * (U / Real.sqrt n) ^ 3) := by
+            rw [Real.sq_sqrt (Nat.cast_nonneg n)]
+        _ = (M₃ + 1) * U ^ 3 / Real.sqrt n := by
+            field_simp [h_sqrt_pos.ne']
+    have h_c := hN₁ n hn_N₁
+    rw [Real.dist_eq, sub_zero, abs_of_nonneg (by positivity)] at h_c
+    exact (h_prod_bnd.trans h_sum_bnd).trans_lt h_c
+  simpa using h_diff_tendsto.add h_exp_tendsto
 
 end DonskerTheorem
