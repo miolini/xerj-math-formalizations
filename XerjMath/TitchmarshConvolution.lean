@@ -22,7 +22,7 @@ lemma conv_comm (f g : ℝ → ℝ) (t : ℝ) : conv f g t = conv g f t := by
   ring
 
 lemma conv_shift {f g : ℝ → ℝ} {a b : ℝ} (ha : 0 ≤ a) (hb : 0 ≤ b)
-    (hf : ∀ s ∈ Set.Icc 0 a, f s = 0) (hg : ∀ s ∈ Set.Icc 0 b, g s = 0)
+    (hf : ∀ s ∈ Set.Ico 0 a, f s = 0) (hg : ∀ s ∈ Set.Ico 0 b, g s = 0)
     {t : ℝ} (ht : 0 ≤ t)
     (hf_cont : ContinuousOn f (Set.Icc 0 (a + b + t)))
     (hg_cont : ContinuousOn g (Set.Icc 0 (a + b + t))) :
@@ -45,12 +45,22 @@ lemma conv_shift {f g : ℝ → ℝ} {a b : ℝ} (ha : 0 ≤ a) (hb : 0 ≤ b)
     (h_cont.mono (by rw [Set.uIcc_of_le (by linarith)])).intervalIntegrable
   have h0a : ∫ u in (0 : ℝ)..a, f u * g (a + b + t - u) = 0 := by
     rw [intervalIntegral.integral_of_le ha]
-    refine setIntegral_eq_zero_of_forall_eq_zero fun u hu => ?_
-    rw [hf u ⟨hu.1.le, hu.2⟩, zero_mul]
+    have h_ae : ∀ᵐ u ∂(volume.restrict (Set.Ioc 0 a)), f u * g (a + b + t - u) = 0 := by
+      have h_ne : ∀ᵐ u ∂volume, u ≠ a := ae_iff.mpr (by simp)
+      filter_upwards [ae_restrict_mem measurableSet_Ioc, ae_restrict_of_ae h_ne] with u hu hne
+      rw [hf u ⟨hu.1.le, lt_of_le_of_ne hu.2 hne⟩, zero_mul]
+    exact MeasureTheory.integral_eq_zero_of_ae h_ae
   have hat : ∫ u in (a + t)..(a + b + t), f u * g (a + b + t - u) = 0 := by
     rw [intervalIntegral.integral_of_le (by linarith)]
-    refine setIntegral_eq_zero_of_forall_eq_zero fun u hu => ?_
-    rw [hg (a + b + t - u) ⟨by linarith [hu.2], by linarith [hu.1]⟩, mul_zero]
+    have h_ae : ∀ᵐ u ∂(volume.restrict (Set.Ioc (a + t) (a + b + t))),
+        f u * g (a + b + t - u) = 0 := by
+      have h_ne : ∀ᵐ u ∂volume, u ≠ a + t := ae_iff.mpr (by simp)
+      filter_upwards [ae_restrict_mem measurableSet_Ioc, ae_restrict_of_ae h_ne] with u hu hne
+      have h_lt : a + b + t - u < b := by
+        have : a + t < u := lt_of_le_of_ne hu.1.le (Ne.symm hne)
+        linarith
+      rw [hg (a + b + t - u) ⟨by linarith [hu.2], h_lt⟩, mul_zero]
+    exact MeasureTheory.integral_eq_zero_of_ae h_ae
   have h_sub1 : Set.uIcc 0 a ⊆ Set.uIcc 0 (a + b + t) := by
     rw [Set.uIcc_of_le ha, Set.uIcc_of_le (by linarith)]
     exact Set.Icc_subset_Icc_right (by linarith)
@@ -1437,12 +1447,11 @@ lemma differentiable_laplaceT {f : ℝ → ℝ} {T : ℝ} (hT : 0 ≤ T)
   exact h_deriv.differentiableAt
 
 lemma norm_laplaceT_le_of_re_nonpos {f : ℝ → ℝ} {T M : ℝ} (hT : 0 ≤ T)
-    (hf : ContinuousOn f (Set.Icc 0 T)) (hM : ∀ u ∈ Set.Icc 0 T, |f u| ≤ M) (hM0 : 0 ≤ M)
-    {z : ℂ} (hz : z.re ≤ 0) :
+    (hM : ∀ u ∈ Set.Icc 0 T, |f u| ≤ M) {z : ℂ} (hz : z.re ≤ 0) :
     ‖laplaceT f T z‖ ≤ T * M := by
   unfold laplaceT
   have h_le : ‖∫ u in (0 : ℝ)..T, Complex.exp (z * ((T - u : ℝ) : ℂ)) * (f u : ℂ)‖ ≤
-      ∫ _u in (0 : ℝ)..T, M := by
+      M * |T - 0| := by
     refine intervalIntegral.norm_integral_le_of_norm_le_const fun u hu => ?_
     rw [Set.uIoc_of_le hT] at hu
     have hu_icc : u ∈ Set.Icc 0 T := ⟨hu.1.le, hu.2⟩
@@ -1453,15 +1462,15 @@ lemma norm_laplaceT_le_of_re_nonpos {f : ℝ → ℝ} {T M : ℝ} (hT : 0 ≤ T)
     calc Real.exp (z * ((T - u : ℝ) : ℂ)).re * |f u|
       _ ≤ 1 * M := mul_le_mul (Real.exp_le_one_iff.mpr h_re) (hM u hu_icc) (abs_nonneg _) zero_le_one
       _ = M := one_mul M
-  simpa [intervalIntegral.integral_const, smul_eq_mul, sub_zero] using h_le
+  rw [sub_zero, abs_of_nonneg hT, mul_comm] at h_le
+  exact h_le
 
 lemma norm_laplaceT_le_of_re_nonneg {f : ℝ → ℝ} {T M : ℝ} (hT : 0 ≤ T)
-    (hf : ContinuousOn f (Set.Icc 0 T)) (hM : ∀ u ∈ Set.Icc 0 T, |f u| ≤ M) (hM0 : 0 ≤ M)
-    {z : ℂ} (hz : 0 ≤ z.re) :
+    (hM : ∀ u ∈ Set.Icc 0 T, |f u| ≤ M) {z : ℂ} (hz : 0 ≤ z.re) :
     ‖laplaceT f T z‖ ≤ T * M * Real.exp (T * z.re) := by
   unfold laplaceT
   have h_le : ‖∫ u in (0 : ℝ)..T, Complex.exp (z * ((T - u : ℝ) : ℂ)) * (f u : ℂ)‖ ≤
-      ∫ _u in (0 : ℝ)..T, M * Real.exp (T * z.re) := by
+      (M * Real.exp (T * z.re)) * |T - 0| := by
     refine intervalIntegral.norm_integral_le_of_norm_le_const fun u hu => ?_
     rw [Set.uIoc_of_le hT] at hu
     have hu_icc : u ∈ Set.Icc 0 T := ⟨hu.1.le, hu.2⟩
@@ -1473,9 +1482,8 @@ lemma norm_laplaceT_le_of_re_nonneg {f : ℝ → ℝ} {T M : ℝ} (hT : 0 ≤ T)
       _ ≤ Real.exp (T * z.re) * M :=
           mul_le_mul (Real.exp_le_exp.mpr h_re) (hM u hu_icc) (abs_nonneg _) (Real.exp_pos _).le
       _ = M * Real.exp (T * z.re) := mul_comm _ _
-  have h_simp : ∫ _u in (0 : ℝ)..T, M * Real.exp (T * z.re) = T * M * Real.exp (T * z.re) := by
-    simp [intervalIntegral.integral_const, smul_eq_mul, sub_zero, mul_assoc]
-  linarith
+  rw [sub_zero, abs_of_nonneg hT] at h_le
+  linarith [h_le]
 
 lemma norm_laplaceT_mul_le {f g : ℝ → ℝ} {T Mf Mg : ℝ} (hT : 0 ≤ T)
     (hf : ContinuousOn f (Set.Icc 0 T)) (hg : ContinuousOn g (Set.Icc 0 T))
@@ -1491,8 +1499,11 @@ lemma norm_laplaceT_mul_le {f g : ℝ → ℝ} {T Mf Mg : ℝ} (hT : 0 ≤ T)
     · exact (Complex.continuous_exp.comp (continuous_const.mul
         (Complex.continuous_ofReal.comp ((continuous_const.sub continuous_fst).sub continuous_snd)))).continuousOn
     · exact Complex.continuous_ofReal.continuousOn.comp
-        ((hf.comp continuousOn_fst (fun _ hp => hp.1)).mul
-          (hg.comp continuousOn_snd (fun _ hp => hp.2))) (fun _ _ => Set.mem_univ _)
+        ((hf.comp (continuousOn_fst (s := Set.Icc 0 T ×ˢ Set.Icc 0 T))
+            (fun (p : ℝ × ℝ) (hp : p ∈ Set.Icc 0 T ×ˢ Set.Icc 0 T) => hp.1)).mul
+          (hg.comp (continuousOn_snd (s := Set.Icc 0 T ×ˢ Set.Icc 0 T))
+            (fun (p : ℝ × ℝ) (hp : p ∈ Set.Icc 0 T ×ˢ Set.Icc 0 T) => hp.2)))
+        (fun _ _ => Set.mem_univ _)
   have hΦ_int : IntegrableOn Φ (Set.Ioc 0 T ×ˢ Set.Ioc 0 T) :=
     (hΦ_cont.integrableOn_compact (isCompact_Icc.prod isCompact_Icc)).mono_set
       (Set.prod_mono Set.Ioc_subset_Icc_self Set.Ioc_subset_Icc_self)
@@ -1501,9 +1512,9 @@ lemma norm_laplaceT_mul_le {f g : ℝ → ℝ} {T Mf Mg : ℝ} (hT : 0 ≤ T)
     rw [intervalIntegral.integral_of_le hT, intervalIntegral.integral_of_le hT]
     have h_fub : ∫ p in Set.Ioc 0 T ×ˢ Set.Ioc 0 T, Φ p =
         ∫ u in Set.Ioc 0 T, ∫ v in Set.Ioc 0 T, Φ (u, v) := by
-      rw [← MeasureTheory.Measure.volume_eq_prod]
+      rw [MeasureTheory.Measure.volume_eq_prod]
       exact MeasureTheory.setIntegral_prod Φ hΦ_int
-    rw [h_fub, ← MeasureTheory.integral_mul_const]
+    rw [h_fub]
     have h_inner : (∫ u in Set.Ioc 0 T,
         Complex.exp (z * ((T - u : ℝ) : ℂ)) * (f u : ℂ)) *
         ∫ v in Set.Ioc 0 T, Complex.exp (z * ((T - v : ℝ) : ℂ)) * (g v : ℂ) =
@@ -1548,73 +1559,165 @@ lemma norm_laplaceT_mul_le {f g : ℝ → ℝ} {T Mf Mg : ℝ} (hT : 0 ≤ T)
       if u ∈ Set.Ioc 0 T ∧ t ∈ Set.Ioc 0 T ∧ u < t then
         Complex.exp (z * ((2 * T - t : ℝ) : ℂ)) * ((f u * g (t - u) : ℝ) : ℂ)
       else 0
+    let T_tri : Set (ℝ × ℝ) := { p ∈ Set.Ioc 0 T ×ˢ Set.Ioc 0 T | p.1 < p.2 }
+    have hT_tri_meas : MeasurableSet T_tri :=
+      (measurableSet_Ioc.prod measurableSet_Ioc).inter (measurableSet_lt measurable_fst measurable_snd)
+    have h_eq : Function.uncurry Ψ =
+        Set.indicator T_tri (fun p =>
+          Complex.exp (z * ((2 * T - p.2 : ℝ) : ℂ)) * ((f p.1 * g (p.2 - p.1) : ℝ) : ℂ)) := by
+      ext ⟨u, t⟩
+      simp only [Function.uncurry_apply_pair, Ψ]
+      by_cases h1 : (u, t) ∈ T_tri
+      · have h2 : u ∈ Set.Ioc 0 T ∧ t ∈ Set.Ioc 0 T ∧ u < t := by
+          simp only [T_tri, Set.mem_ofPred_eq, Set.mem_prod] at h1
+          exact ⟨h1.1.1, h1.1.2, h1.2⟩
+        simp [h1, h2]
+      · have h2 : ¬(u ∈ Set.Ioc 0 T ∧ t ∈ Set.Ioc 0 T ∧ u < t) := by
+          intro h
+          exact h1 ⟨⟨h.1, h.2.1⟩, h.2.2⟩
+        simp only [Set.indicator_of_notMem h1, h2, ↓reduceIte]
     have hΨ_int : Integrable (Function.uncurry Ψ) (volume.prod volume) := by
-      -- `Ψ u t` is supported on `Ioc 0 T ×ˢ Ioc 0 T` and bounded there
-      have h_eq : Function.uncurry Ψ =
-          Set.indicator (Set.Ioc 0 T ×ˢ Set.Ioc 0 T) (fun p =>
-            if p.1 < p.2 then Complex.exp (z * ((2 * T - p.2 : ℝ) : ℂ)) * ((f p.1 * g (p.2 - p.1) : ℝ) : ℂ) else 0) := by
-        ext ⟨u, t⟩
-        simp only [Function.uncurry_apply_pair, Ψ, Set.indicator, Set.mem_prod]
-        split_ifs with h1 h2 h3 <;> try rfl
-        · exact absurd ⟨h1.1, h1.2.1⟩ h2
-        · exact absurd h1.2.2 h3
-        · exact absurd ⟨h2.1, h2.2, h3⟩ h1
-      rw [h_eq, MeasureTheory.integrable_indicator_iff (measurableSet_Ioc.prod measurableSet_Ioc)]
+      let K_tri : Set (ℝ × ℝ) := { p ∈ Set.Icc 0 T ×ˢ Set.Icc 0 T | p.1 ≤ p.2 }
+      have hK_compact : IsCompact K_tri :=
+        (isCompact_Icc.prod isCompact_Icc).of_isClosed_subset
+          ((isClosed_Icc.prod isClosed_Icc).inter (isClosed_le continuous_fst continuous_snd))
+          (fun _ hp => hp.1)
       have h_cont : ContinuousOn (fun p : ℝ × ℝ =>
-          Complex.exp (z * ((2 * T - p.2 : ℝ) : ℂ)) * ((f p.1 * g (p.2 - p.1) : ℝ) : ℂ))
-          { p ∈ Set.Icc 0 T ×ˢ Set.Icc 0 T | p.1 ≤ p.2 } := by
+          Complex.exp (z * ((2 * T - p.2 : ℝ) : ℂ)) * ((f p.1 * g (p.2 - p.1) : ℝ) : ℂ)) K_tri := by
         refine ContinuousOn.mul ?_ ?_
         · exact (Complex.continuous_exp.comp (continuous_const.mul
             (Complex.continuous_ofReal.comp (continuous_const.sub continuous_snd)))).continuousOn
         · refine Complex.continuous_ofReal.continuousOn.comp ?_ (fun _ _ => Set.mem_univ _)
-          refine (hf.comp continuousOn_fst (fun _ hp => hp.1.1)).mul
-            (hg.comp (continuousOn_snd.sub continuousOn_fst) fun p hp => ?_)
-          exact ⟨by linarith [hp.2], by linarith [hp.1.1.1, hp.1.2.2]⟩
-      -- Bound `‖Ψ‖` by a constant on `Ioc 0 T ×ˢ Ioc 0 T`
-      obtain ⟨Mf, hMf'⟩ := (isCompact_Icc.image_of_continuousOn
-        (continuous_abs.comp_continuousOn hf)).bddAbove
-      obtain ⟨Mg, hMg'⟩ := (isCompact_Icc.image_of_continuousOn
-        (continuous_abs.comp_continuousOn hg)).bddAbove
-      have h_meas : AEStronglyMeasurable (fun p : ℝ × ℝ =>
-          if p.1 < p.2 then Complex.exp (z * ((2 * T - p.2 : ℝ) : ℂ)) * ((f p.1 * g (p.2 - p.1) : ℝ) : ℂ) else 0)
-          ((volume.prod volume).restrict (Set.Ioc 0 T ×ˢ Set.Ioc 0 T)) := by
-        refine AEStronglyMeasurable.ite (measurableSet_lt measurable_fst measurable_snd) ?_
-          aestronglyMeasurable_zero
-        refine ContinuousOn.aestronglyMeasurable ?_ (measurableSet_Ioc.prod measurableSet_Ioc)
-        -- Actually use `h_cont.mono` on `{ p ∈ Ioc 0 T ×ˢ Ioc 0 T | p.1 < p.2 }`, or `ite` with `p.1 < p.2`
-        sorry
-      sorry
-    sorry
+          refine (hf.comp (continuousOn_fst (s := K_tri))
+              (fun (p : ℝ × ℝ) (hp : p ∈ K_tri) => hp.1.1)).mul
+            (hg.comp (continuousOn_snd.sub continuousOn_fst) fun (p : ℝ × ℝ) hp => ?_)
+          have hp1 : p ∈ Set.Icc 0 T ×ˢ Set.Icc 0 T := hp.1
+          have hp2 : p.1 ≤ p.2 := hp.2
+          exact ⟨by linarith [hp2], by linarith [hp1.1.1, hp1.2.2]⟩
+      have h_sub : T_tri ⊆ K_tri := fun p hp =>
+        ⟨⟨Set.Ioc_subset_Icc_self hp.1.1, Set.Ioc_subset_Icc_self hp.1.2⟩, hp.2.le⟩
+      have h_int_on : IntegrableOn (fun p : ℝ × ℝ =>
+          Complex.exp (z * ((2 * T - p.2 : ℝ) : ℂ)) * ((f p.1 * g (p.2 - p.1) : ℝ) : ℂ))
+          T_tri (volume.prod volume) :=
+        (h_cont.integrableOn_compact hK_compact).mono_set h_sub
+      rw [h_eq, MeasureTheory.integrable_indicator_iff hT_tri_meas]
+      exact h_int_on
+    have h_fub1 : ∫ p in S₁, Φ p = ∫ u : ℝ, ∫ t : ℝ, Ψ u t := by
+      have h_ind_eq : ∫ p in S₁, Φ p = ∫ p : ℝ × ℝ, S₁.indicator Φ p := by
+        rw [← MeasureTheory.integral_indicator hS₁_meas]
+      rw [h_ind_eq]
+      have h_ind_int : Integrable (S₁.indicator Φ) (volume.prod volume) := by
+        rw [MeasureTheory.integrable_indicator_iff hS₁_meas]
+        exact hΦ_int.mono_set (fun _ hp => hp.1)
+      rw [MeasureTheory.Measure.volume_eq_prod, MeasureTheory.integral_prod _ h_ind_int]
+      refine integral_congr_ae (ae_of_all _ fun u => ?_)
+      dsimp only
+      by_cases hu : u ∈ Set.Ioc 0 T
+      · have h_sub_eq := MeasureTheory.integral_sub_right_eq_self
+          (μ := volume) (fun v => S₁.indicator Φ (u, v)) u
+        rw [← h_sub_eq]
+        refine integral_congr_ae (ae_of_all _ fun t => ?_)
+        simp only [Set.indicator, S₁, Set.mem_ofPred_eq, Set.mem_prod, Ψ]
+        split_ifs with h1 h2 h3
+        · simp only [Φ]
+          have h_exp : (2 * T - u - (t - u) : ℝ) = 2 * T - t := by ring
+          rw [h_exp]
+        · exfalso; apply h2
+          exact ⟨hu, ⟨by linarith [h1.1.2.1, hu.1], by linarith [h1.2]⟩, by linarith [h1.1.2.1]⟩
+        · exfalso; apply h1
+          exact ⟨⟨hu, ⟨by linarith [h3.2.2], by linarith [h3.2.1.2, hu.1]⟩⟩, by linarith [h3.2.1.2]⟩
+        · rfl
+      · have h_l : (fun v => S₁.indicator Φ (u, v)) = 0 := by
+          ext v
+          simp only [Set.indicator, S₁, Set.mem_ofPred_eq, Set.mem_prod, Pi.zero_apply]
+          split_ifs with h1
+          · exact absurd h1.1.1 hu
+          · rfl
+        have h_r : (fun t => Ψ u t) = 0 := by
+          ext t
+          simp only [Ψ, Pi.zero_apply]
+          split_ifs with h1
+          · exact absurd h1.1 hu
+          · rfl
+        simp [h_l, h_r]
+    rw [h_fub1, MeasureTheory.integral_integral_swap hΨ_int]
+    refine integral_eq_zero_of_ae (ae_of_all _ fun t => ?_)
+    dsimp only
+    simp only [Pi.zero_apply]
+    by_cases ht : t ∈ Set.Ioc 0 T
+    · have h_inner : ∫ u : ℝ, Ψ u t =
+          Complex.exp (z * ((2 * T - t : ℝ) : ℂ)) * ((conv f g t : ℝ) : ℂ) := by
+        have h_ae_u : (fun u : ℝ => Ψ u t) =ᶠ[ae volume]
+            Set.indicator (Set.Ioc 0 t) (fun u =>
+              Complex.exp (z * ((2 * T - t : ℝ) : ℂ)) * ((f u * g (t - u) : ℝ) : ℂ)) := by
+          have h_ne : ∀ᵐ u ∂volume, u ≠ t := ae_iff.mpr (by simp)
+          filter_upwards [h_ne] with u hu_ne
+          simp only [Ψ]
+          by_cases h1 : u ∈ Set.Ioc 0 t
+          · have hu_lt : u < t := lt_of_le_of_ne h1.2 hu_ne
+            have h2 : u ∈ Set.Ioc 0 T ∧ t ∈ Set.Ioc 0 T ∧ u < t :=
+              ⟨⟨h1.1, h1.2.trans ht.2⟩, ht, hu_lt⟩
+            simp [h2, h1]
+          · have h2 : ¬(u ∈ Set.Ioc 0 T ∧ t ∈ Set.Ioc 0 T ∧ u < t) := fun h => h1 ⟨h.1.1, h.2.2.le⟩
+            simp only [Set.indicator_of_notMem h1, h2, ↓reduceIte]
+        rw [integral_congr_ae h_ae_u, MeasureTheory.integral_indicator measurableSet_Ioc,
+          MeasureTheory.integral_const_mul]
+        congr 1
+        unfold conv
+        rw [intervalIntegral.integral_of_le ht.1.le]
+        have h_fg_cont : ContinuousOn (fun u : ℝ => f u * g (t - u)) (Set.Icc 0 t) := by
+          refine (hf.mono (Set.Icc_subset_Icc_right ht.2)).mul ?_
+          refine hg.comp (continuous_const.sub continuous_id).continuousOn fun u hu => ?_
+          exact ⟨by linarith [hu.2], by linarith [hu.1, ht.2]⟩
+        have h_fg_int : Integrable (fun u : ℝ => f u * g (t - u)) (volume.restrict (Set.Ioc 0 t)) :=
+          (intervalIntegrable_iff_integrableOn_Ioc_of_le ht.1.le).mp
+            ((h_fg_cont.mono (by rw [Set.uIcc_of_le ht.1.le])).intervalIntegrable)
+        have h_comm := Complex.ofRealCLM.integral_comp_comm h_fg_int
+        simp only [Complex.ofRealCLM_apply] at h_comm
+        exact h_comm
+      rw [h_inner, hconv t (Set.Ioc_subset_Icc_self ht), Complex.ofReal_zero, mul_zero]
+    · have h_zero : (fun u => Ψ u t) = 0 := by
+        ext u
+        simp only [Ψ, Pi.zero_apply]
+        split_ifs with h1
+        · exact absurd h1.2.1 ht
+        · rfl
+      simp [h_zero]
   have hS₂_le : ‖∫ p in S₂, Φ p‖ ≤ T ^ 2 * Mf * Mg * Real.exp (T * z.re) := by
     have h_bound : ∀ p ∈ S₂, ‖Φ p‖ ≤ Mf * Mg * Real.exp (T * z.re) := by
       intro p hp
       have hp1 : p.1 ∈ Set.Icc 0 T := Set.Ioc_subset_Icc_self hp.1.1
       have hp2 : p.2 ∈ Set.Icc 0 T := Set.Ioc_subset_Icc_self hp.1.2
-      simp only [Φ, norm_mul, Complex.norm_exp, Complex.norm_real, Real.norm_eq_abs, abs_mul]
+      simp only [Φ, norm_mul, Complex.norm_exp, Complex.norm_real, Real.norm_eq_abs]
       have h_re : (z * ((2 * T - p.1 - p.2 : ℝ) : ℂ)).re ≤ T * z.re := by
         simp only [Complex.mul_re, Complex.ofReal_re, Complex.ofReal_im, mul_zero, sub_zero]
-        exact mul_le_mul_of_nonneg_right (by linarith [hp.2]) hz
+        have := mul_le_mul_of_nonneg_left (show 2 * T - p.1 - p.2 ≤ T by linarith [hp.2]) hz
+        linarith
       calc Real.exp (z * ((2 * T - p.1 - p.2 : ℝ) : ℂ)).re * (|f p.1| * |g p.2|)
         _ ≤ Real.exp (T * z.re) * (Mf * Mg) :=
             mul_le_mul (Real.exp_le_exp.mpr h_re)
               (mul_le_mul (hMf p.1 hp1) (hMg p.2 hp2) (abs_nonneg _) hMf0)
               (by positivity) (Real.exp_pos _).le
         _ = Mf * Mg * Real.exp (T * z.re) := by ring
-    have h_meas_le : (volume (S₂)).toReal ≤ T ^ 2 := by
+    have h_meas_le : (volume S₂).toReal ≤ T ^ 2 := by
       have h_sub : S₂ ⊆ Set.Ioc 0 T ×ˢ Set.Ioc 0 T := fun _ hp => hp.1
+      have h_prod_vol : volume (Set.Ioc 0 T ×ˢ Set.Ioc 0 T) = ENNReal.ofReal T * ENNReal.ofReal T := by
+        rw [MeasureTheory.Measure.volume_eq_prod, MeasureTheory.Measure.prod_prod,
+          Real.volume_Ioc, sub_zero]
       calc (volume S₂).toReal ≤ (volume (Set.Ioc 0 T ×ˢ Set.Ioc 0 T)).toReal :=
-            ENNReal.toReal_mono (by
-              rw [← MeasureTheory.Measure.volume_eq_prod, MeasureTheory.Measure.prod_prod]
-              exact ENNReal.mul_ne_top (by simp) (by simp)) (measure_mono h_sub)
+            ENNReal.toReal_mono (by rw [h_prod_vol]; exact ENNReal.mul_ne_top ENNReal.ofReal_ne_top ENNReal.ofReal_ne_top)
+              (measure_mono h_sub)
         _ = T ^ 2 := by
-            rw [← MeasureTheory.Measure.volume_eq_prod, MeasureTheory.Measure.prod_prod,
-              ENNReal.toReal_mul, Real.volume_real_Ioc_of_le hT, sub_zero, sq]
-    calc ‖∫ p in S₂, Φ p‖ ≤ (volume S₂).toReal * (Mf * Mg * Real.exp (T * z.re)) :=
-          MeasureTheory.norm_setIntegral_le_of_norm_le_const (by
-            have h_sub : S₂ ⊆ Set.Ioc 0 T ×ˢ Set.Ioc 0 T := fun _ hp => hp.1
-            exact lt_of_le_of_lt (measure_mono h_sub) (by
-              rw [← MeasureTheory.Measure.volume_eq_prod, MeasureTheory.Measure.prod_prod]
-              exact ENNReal.mul_lt_top (by simp) (by simp))) h_bound
+            rw [h_prod_vol, ENNReal.toReal_mul, ENNReal.toReal_ofReal hT, sq]
+    have hS₂_fin : volume S₂ < ⊤ := by
+      have h_sub : S₂ ⊆ Set.Ioc 0 T ×ˢ Set.Ioc 0 T := fun _ hp => hp.1
+      refine lt_of_le_of_lt (measure_mono h_sub) ?_
+      rw [MeasureTheory.Measure.volume_eq_prod, MeasureTheory.Measure.prod_prod]
+      exact ENNReal.mul_lt_top (by simp) (by simp)
+    calc ‖∫ p in S₂, Φ p‖ ≤ (Mf * Mg * Real.exp (T * z.re)) * volume.real S₂ :=
+          MeasureTheory.norm_setIntegral_le_of_norm_le_const hS₂_fin h_bound
+      _ = (volume S₂).toReal * (Mf * Mg * Real.exp (T * z.re)) := by
+          rw [MeasureTheory.measureReal_def]; ring
       _ ≤ T ^ 2 * (Mf * Mg * Real.exp (T * z.re)) :=
           mul_le_mul_of_nonneg_right h_meas_le (by positivity)
       _ = T ^ 2 * Mf * Mg * Real.exp (T * z.re) := by ring
@@ -1622,5 +1725,739 @@ lemma norm_laplaceT_mul_le {f g : ℝ → ℝ} {T Mf Mg : ℝ} (hT : 0 ≤ T)
   exact hS₂_le
 
 end LaplaceTransform
+
+section Titchmarsh
+
+private lemma integral_cos_half_pi :
+    ∫ θ in (-π / 2)..(π / 2), Real.cos θ = 2 := by
+  rw [integral_cos, Real.sin_pi_div_two, neg_div, Real.sin_neg, Real.sin_pi_div_two]
+  ring
+
+private lemma integral_cos_sq_half_pi :
+    ∫ θ in (-π / 2)..(π / 2), Real.cos θ ^ 2 = π / 2 := by
+  have h_eq : (fun θ : ℝ => Real.cos θ ^ 2) = fun θ => 1 / 2 + Real.cos (2 * θ) / 2 := by
+    ext θ
+    rw [Real.cos_sq]
+  rw [h_eq, intervalIntegral.integral_add intervalIntegrable_const
+    ((by fun_prop : Continuous fun θ : ℝ => Real.cos (2 * θ) / 2).intervalIntegrable _ _)]
+  have h_cos2 : ∫ θ in (-π / 2)..(π / 2), Real.cos (2 * θ) / 2 = 0 := by
+    rw [intervalIntegral.integral_div]
+    have h := intervalIntegral.integral_comp_mul_left (fun u => Real.cos u) (two_ne_zero : (2 : ℝ) ≠ 0)
+      (a := -π / 2) (b := π / 2)
+    simp only [mul_div_cancel₀ _ (two_ne_zero : (2 : ℝ) ≠ 0), integral_cos,
+      Real.sin_pi, Real.sin_neg] at h
+    rw [h]
+    norm_num
+  rw [h_cos2, add_zero, intervalIntegral.integral_const, smul_eq_mul]
+  ring
+
+private lemma vanish_on_third_of_laplaceT_bound {f : ℝ → ℝ} {T M C₁ : ℝ}
+    (hT : 0 < T) (hf : ContinuousOn f (Set.Icc 0 T))
+    (hM : ∀ u ∈ Set.Icc 0 T, |f u| ≤ M)
+    (h_bound : ∀ x : ℝ, 0 ≤ x → ‖laplaceT f T x‖ ≤ C₁ * Real.exp ((2 * T / 3) * x)) :
+    ∀ s ∈ Set.Icc 0 (T / 3), f s = 0 := by
+  have h_mom : ∀ n : ℕ, |∫ v in (0 : ℝ)..(T / 3), Real.exp ((n : ℝ) * v) * f (T / 3 - v)| ≤
+      C₁ + (2 * T / 3) * M := by
+    intro n
+    have h_split := intervalIntegral.integral_add_adjacent_intervals
+      (a := (0 : ℝ)) (b := T / 3) (c := T)
+      (μ := volume) (f := fun u : ℝ =>
+        Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ))
+      ?left_int ?right_int
+    · -- `laplaceT f T n * exp(-2T/3 * n) = ∫_0^T exp(n*(T/3 - u)) f(u) du`
+      have h_lap_eq : laplaceT f T (n : ℂ) * Complex.exp (-(((2 * T / 3 : ℝ) : ℂ) * (n : ℂ))) =
+          ∫ u in (0 : ℝ)..T, Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ) := by
+        unfold laplaceT
+        rw [← intervalIntegral.integral_mul_const]
+        refine intervalIntegral.integral_congr fun u _ => ?_
+        have hexp : Complex.exp ((n : ℂ) * ((T - u : ℝ) : ℂ)) *
+            Complex.exp (-(((2 * T / 3 : ℝ) : ℂ) * (n : ℂ))) =
+            Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) := by
+          rw [← Complex.exp_add]
+          congr 1
+          push_cast
+          ring
+        rw [← hexp]
+        ring
+      have h_norm_lap : ‖laplaceT f T (n : ℂ) * Complex.exp (-(((2 * T / 3 : ℝ) : ℂ) * (n : ℂ)))‖ ≤ C₁ := by
+        rw [norm_mul, Complex.norm_exp]
+        have h_re : (-(((2 * T / 3 : ℝ) : ℂ) * (n : ℂ))).re = -((2 * T / 3) * (n : ℝ)) := by
+          simp
+        rw [h_re, Real.exp_neg]
+        have hn := h_bound n (Nat.cast_nonneg n)
+        calc ‖laplaceT f T (n : ℂ)‖ * (Real.exp ((2 * T / 3) * (n : ℝ)))⁻¹
+          _ ≤ (C₁ * Real.exp ((2 * T / 3) * (n : ℝ))) * (Real.exp ((2 * T / 3) * (n : ℝ)))⁻¹ :=
+              mul_le_mul_of_nonneg_right hn (inv_nonneg.mpr (Real.exp_pos _).le)
+          _ = C₁ := by field_simp [(Real.exp_pos _).ne']
+      have h_tail_le : ‖∫ u in (T / 3)..T,
+          Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ)‖ ≤ (2 * T / 3) * M := by
+        have h_le := intervalIntegral.norm_integral_le_of_norm_le_const (a := T / 3) (b := T)
+          (C := M) (f := fun u : ℝ =>
+            Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ)) fun u hu => ?_
+        · rw [show |T - T / 3| = 2 * T / 3 by rw [abs_of_nonneg (by linarith)]; ring] at h_le
+          linarith
+        · rw [Set.uIoc_of_le (by linarith)] at hu
+          simp only [norm_mul, Complex.norm_exp, Complex.norm_real, Real.norm_eq_abs]
+          have h_re : (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)).re ≤ 0 := by
+            simp only [Complex.mul_re, Complex.ofReal_re, Complex.ofReal_im, mul_zero, sub_zero]
+            exact mul_nonpos_of_nonneg_of_nonpos (Nat.cast_nonneg n) (by linarith [hu.1])
+          calc Real.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)).re * |f u|
+            _ ≤ 1 * M := mul_le_mul (Real.exp_le_one_iff.mpr h_re)
+                (hM u ⟨by linarith [hu.1], hu.2⟩) (abs_nonneg _) zero_le_one
+            _ = M := one_mul M
+      have h_head_eq : ∫ u in (0 : ℝ)..(T / 3),
+          Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ) =
+          ((∫ v in (0 : ℝ)..(T / 3), Real.exp ((n : ℝ) * v) * f (T / 3 - v) : ℝ) : ℂ) := by
+        have h_sub := intervalIntegral.integral_comp_sub_left
+          (fun v : ℝ => Real.exp ((n : ℝ) * v) * f (T / 3 - v)) (T / 3) (a := 0) (b := T / 3)
+        simp only [sub_zero, sub_self] at h_sub
+        rw [← h_sub]
+        have h_cont_r : ContinuousOn (fun u : ℝ => Real.exp ((n : ℝ) * (T / 3 - u)) * f u)
+            (Set.Icc 0 (T / 3)) := by
+          refine ((Real.continuous_exp.comp (continuous_const.mul
+            (continuous_const.sub continuous_id))).continuousOn).mul
+            (hf.mono (Set.Icc_subset_Icc_right (by linarith)))
+        have h_int_r : Integrable (fun u : ℝ => Real.exp ((n : ℝ) * (T / 3 - u)) * f u)
+            (volume.restrict (Set.Ioc 0 (T / 3))) :=
+          (intervalIntegrable_iff_integrableOn_Ioc_of_le (by linarith)).mp
+            ((h_cont_r.mono (by rw [Set.uIcc_of_le (by linarith)])).intervalIntegrable)
+        have h_comm := Complex.ofRealCLM.integral_comp_comm h_int_r
+        simp only [Complex.ofRealCLM_apply] at h_comm
+        rw [intervalIntegral.integral_of_le (by linarith),
+          intervalIntegral.integral_of_le (by linarith)]
+        have h_eq_integrand : ∫ u in Set.Ioc 0 (T / 3),
+            Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ) =
+            ∫ u in Set.Ioc 0 (T / 3), ((Real.exp ((n : ℝ) * (T / 3 - u)) * f u : ℝ) : ℂ) := by
+          refine setIntegral_congr_fun measurableSet_Ioc fun u _ => ?_
+          push_cast
+          rfl
+        rw [h_eq_integrand, h_comm]
+        congr 1
+        refine setIntegral_congr_fun measurableSet_Ioc fun x _ => ?_
+        rw [sub_sub_cancel]
+      rw [← h_lap_eq] at h_split
+      have h_head_norm : ‖∫ u in (0 : ℝ)..(T / 3),
+          Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ)‖ ≤
+          C₁ + (2 * T / 3) * M := by
+        have h_eq : ∫ u in (0 : ℝ)..(T / 3),
+            Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ) =
+            laplaceT f T (n : ℂ) * Complex.exp (-(((2 * T / 3 : ℝ) : ℂ) * (n : ℂ))) -
+            ∫ u in (T / 3)..T,
+              Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ) :=
+          eq_sub_of_add_eq h_split
+        rw [h_eq]
+        exact (norm_sub_le _ _).trans (add_le_add h_norm_lap h_tail_le)
+      rw [h_head_eq, Complex.norm_real, Real.norm_eq_abs] at h_head_norm
+      exact h_head_norm
+    case left_int =>
+      have h_cont : ContinuousOn (fun u : ℝ =>
+          Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ)) (Set.Icc 0 (T / 3)) := by
+        refine ContinuousOn.mul ?_ (Complex.continuous_ofReal.continuousOn.comp
+          (hf.mono (Set.Icc_subset_Icc_right (by linarith))) (fun _ _ => Set.mem_univ _))
+        exact (Complex.continuous_exp.comp (continuous_const.mul
+          (Complex.continuous_ofReal.comp (continuous_const.sub continuous_id)))).continuousOn
+      exact (h_cont.mono (by rw [Set.uIcc_of_le (by linarith)])).intervalIntegrable
+    case right_int =>
+      have h_cont : ContinuousOn (fun u : ℝ =>
+          Complex.exp (((n : ℝ) : ℂ) * ((T / 3 - u : ℝ) : ℂ)) * (f u : ℂ)) (Set.Icc (T / 3) T) := by
+        refine ContinuousOn.mul ?_ (Complex.continuous_ofReal.continuousOn.comp
+          (hf.mono (Set.Icc_subset_Icc_left (by linarith))) (fun _ _ => Set.mem_univ _))
+        exact (Complex.continuous_exp.comp (continuous_const.mul
+          (Complex.continuous_ofReal.comp (continuous_const.sub continuous_id)))).continuousOn
+      exact (h_cont.mono (by rw [Set.uIcc_of_le (by linarith)])).intervalIntegrable
+  have hh_cont : ContinuousOn (fun v : ℝ => f (T / 3 - v)) (Set.Icc 0 (T / 3)) := by
+    refine hf.comp (continuous_const.sub continuous_id).continuousOn fun v hv => ?_
+    exact ⟨by linarith [hv.2], by linarith [hv.1]⟩
+  have h_vanish := eq_zero_of_exp_integral_bounded (A := T / 3) (by linarith) hh_cont ⟨_, h_mom⟩
+  intro s hs
+  have h_v := h_vanish (T / 3 - s) ⟨by linarith [hs.2], by linarith [hs.1]⟩
+  simpa using h_v
+
+private lemma exists_radius_avoiding_zeros {F G : ℂ → ℂ} (hF : Differentiable ℂ F)
+    (hG : Differentiable ℂ G) (hF_ne : F ≠ 0) (hG_ne : G ≠ 0) (n : ℕ) :
+    ∃ R ∈ Set.Icc ((n : ℝ) + 1) ((n : ℝ) + 2),
+      (∀ θ : ℝ, F (R * Complex.exp (θ * I)) ≠ 0) ∧
+      (∀ θ : ℝ, G (R * Complex.exp (θ * I)) ≠ 0) := by
+  have h_fin_zeros : ∀ {H : ℂ → ℂ}, Differentiable ℂ H → H ≠ 0 →
+      ({z ∈ Metric.closedBall (0 : ℂ) ((n : ℝ) + 2) | H z = 0}).Finite := by
+    intro H hH hH_ne
+    by_contra h_inf
+    have h_comp : IsCompact (Metric.closedBall (0 : ℂ) ((n : ℝ) + 2)) := isCompact_closedBall _ _
+    obtain ⟨z₀, _, hz₀_acc⟩ := Set.Infinite.exists_accPt_of_subset_isCompact h_inf h_comp (fun _ hz => hz.1)
+    have h_freq : ∃ᶠ z in 𝓝[≠] z₀, H z = 0 :=
+      (accPt_iff_frequently_nhdsNE.mp hz₀_acc).mono fun _ hz => hz.2
+    have h_eq0 : Set.EqOn H 0 Set.univ :=
+      (hH.differentiableOn.analyticOnNhd isOpen_univ).eqOn_zero_of_preconnected_of_frequently_eq_zero
+        isPreconnected_univ (Set.mem_univ z₀) h_freq
+    exact hH_ne (funext fun z => h_eq0 (Set.mem_univ z))
+  have h_fin_F := h_fin_zeros hF hF_ne
+  have h_fin_G := h_fin_zeros hG hG_ne
+  let bad : Set ℝ := norm '' ({z ∈ Metric.closedBall (0 : ℂ) ((n : ℝ) + 2) | F z = 0} ∪
+    {z ∈ Metric.closedBall (0 : ℂ) ((n : ℝ) + 2) | G z = 0})
+  have h_bad_fin : bad.Finite := (h_fin_F.union h_fin_G).image norm
+  have h_icc_inf : (Set.Icc ((n : ℝ) + 1) ((n : ℝ) + 2)).Infinite := Set.Icc_infinite (by linarith)
+  obtain ⟨R, hR_mem, hR_not⟩ := (h_icc_inf.sdiff h_bad_fin).nonempty
+  refine ⟨R, hR_mem, fun θ h0 => hR_not ?_, fun θ h0 => hR_not ?_⟩
+  · refine ⟨(R : ℂ) * Complex.exp (θ * I), Or.inl ⟨?_, h0⟩, ?_⟩
+    · rw [Metric.mem_closedBall, dist_zero_right, norm_mul, Complex.norm_real, Real.norm_eq_abs,
+        abs_of_pos (by linarith [hR_mem.1]), Complex.norm_exp_ofReal_mul_I, mul_one]
+      exact hR_mem.2
+    · rw [norm_mul, Complex.norm_real, Real.norm_eq_abs, abs_of_pos (by linarith [hR_mem.1]),
+        Complex.norm_exp_ofReal_mul_I, mul_one]
+  · refine ⟨(R : ℂ) * Complex.exp (θ * I), Or.inr ⟨?_, h0⟩, ?_⟩
+    · rw [Metric.mem_closedBall, dist_zero_right, norm_mul, Complex.norm_real, Real.norm_eq_abs,
+        abs_of_pos (by linarith [hR_mem.1]), Complex.norm_exp_ofReal_mul_I, mul_one]
+      exact hR_mem.2
+    · rw [norm_mul, Complex.norm_real, Real.norm_eq_abs, abs_of_pos (by linarith [hR_mem.1]),
+        Complex.norm_exp_ofReal_mul_I, mul_one]
+
+private lemma laplaceT_bound_of_freq {F : ℂ → ℂ} {T C₁ : ℝ} {R : ℕ → ℝ}
+    (hT : 0 < T) (hC₁ : 0 < C₁) (hF_diff : Differentiable ℂ F)
+    (hF_imag : ∀ y : ℝ, ‖F (y * I)‖ ≤ C₁)
+    (hF_right : ∀ z : ℂ, 0 ≤ z.re → ‖F z‖ ≤ C₁ * Real.exp (T * z.re))
+    (hR_mem : ∀ n : ℕ, R n ∈ Set.Icc ((n : ℝ) + 1) ((n : ℝ) + 2))
+    (hR_F : ∀ n : ℕ, ∀ θ : ℝ, F ((R n : ℂ) * Complex.exp (θ * I)) ≠ 0)
+    (hF_freq : ∃ᶠ n in atTop,
+      ((1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2),
+        Real.cos θ * Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁)) / R n ≤
+        7 * T / 48) :
+    ∀ x : ℝ, 0 ≤ x → ‖F x‖ ≤ C₁ * Real.exp ((2 * T / 3) * x) := by
+  intro x hx
+  rcases eq_or_lt_of_le hx with rfl | hx0
+  · simpa using hF_imag 0
+  have h_ev_R : ∀ᶠ n in atTop, 400 * x < R n := by
+    rw [Filter.eventually_atTop]
+    obtain ⟨N, hN⟩ := exists_nat_gt (400 * x)
+    refine ⟨N, fun n hn => ?_⟩
+    have h1 := (hR_mem n).1
+    have h2 : (N : ℝ) ≤ n := Nat.cast_le.mpr hn
+    linarith
+  obtain ⟨n, hn_big, hn_le⟩ := (hF_freq.and_eventually h_ev_R).exists
+  have hRn_pos : 0 < R n := by linarith [(hR_mem n).1]
+  have hxR : x < R n := by linarith [hn_big]
+  have h_hd := half_disk_norm_bound hF_diff hC₁ hRn_pos hF_imag (fun θ _ => hR_F n θ) hx0 hxR
+  let u : ℝ → ℝ := fun θ => Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁)
+  let D : ℝ → ℝ := fun θ => T * R n * Real.cos θ - u θ
+  let K₀ : ℝ → ℝ := fun θ =>
+    ((R n) ^ 2 - x ^ 2) * (4 * x * R n) /
+      (‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 * ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2)
+  have h_le_pi : (-π / 2 : ℝ) ≤ π / 2 := by linarith [Real.pi_pos]
+  have hu_cont : Continuous u := by
+    refine Continuous.log (Continuous.div_const (hF_diff.continuous.comp ?_).norm C₁) fun θ => ?_
+    · exact continuous_const.mul (Complex.continuous_exp.comp
+        (Complex.continuous_ofReal.mul continuous_const))
+    · exact div_ne_zero (norm_ne_zero_iff.mpr (hR_F n θ)) hC₁.ne'
+  have hD_nonneg : ∀ θ ∈ Set.Icc (-π / 2) (π / 2), 0 ≤ D θ := by
+    intro θ hθ
+    simp only [D, u, sub_nonneg]
+    have h_cos0 : 0 ≤ Real.cos θ := Real.cos_nonneg_of_mem_Icc ⟨by linarith [hθ.1], hθ.2⟩
+    have hw_re : 0 ≤ ((R n : ℂ) * Complex.exp (θ * I)).re := by
+      simp only [Complex.mul_re, Complex.ofReal_re, Complex.ofReal_im, Complex.exp_ofReal_mul_I_re,
+        Complex.exp_ofReal_mul_I_im, zero_mul, sub_zero]
+      exact mul_nonneg hRn_pos.le h_cos0
+    have h_ub := hF_right _ hw_re
+    simp only [Complex.mul_re, Complex.ofReal_re, Complex.ofReal_im, Complex.exp_ofReal_mul_I_re,
+      Complex.exp_ofReal_mul_I_im, zero_mul, sub_zero] at h_ub
+    have h_div : ‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁ ≤ Real.exp (T * (R n * Real.cos θ)) := by
+      rw [div_le_iff₀ hC₁]
+      linarith
+    have h_log := Real.log_le_log (div_pos (norm_pos_iff.mpr (hR_F n θ)) hC₁) h_div
+    rw [Real.log_exp] at h_log
+    linarith
+  have hK₀_cont : Continuous K₀ := by
+    have h_w : Continuous (fun θ : ℝ => (R n : ℂ) * Complex.exp (θ * I)) :=
+      continuous_const.mul (Complex.continuous_exp.comp (Complex.continuous_ofReal.mul continuous_const))
+    refine Continuous.div continuous_const
+      (((h_w.sub continuous_const).norm.pow 2).mul ((h_w.add continuous_const).norm.pow 2)) fun θ => ?_
+    refine mul_ne_zero (pow_ne_zero 2 (norm_ne_zero_iff.mpr (sub_ne_zero.mpr ?_)))
+      (pow_ne_zero 2 (norm_ne_zero_iff.mpr ?_))
+    · intro heq
+      have := congr_arg norm heq
+      rw [norm_mul, Complex.norm_real, Real.norm_eq_abs, abs_of_pos hRn_pos,
+        Complex.norm_exp_ofReal_mul_I, mul_one, Complex.norm_real, Real.norm_eq_abs,
+        abs_of_pos hx0] at this
+      linarith
+    · intro heq
+      have := congr_arg norm (eq_neg_of_add_eq_zero_left heq)
+      rw [norm_mul, Complex.norm_real, Real.norm_eq_abs, abs_of_pos hRn_pos,
+        Complex.norm_exp_ofReal_mul_I, mul_one, norm_neg, Complex.norm_real, Real.norm_eq_abs,
+        abs_of_pos hx0] at this
+      linarith
+  let c_hi : ℝ := 1 + 20 * x / R n
+  let c_lo : ℝ := 1 - 20 * x / R n
+  have hc_lo_pos : 0 < c_lo := by
+    dsimp [c_lo]
+    rw [sub_pos, div_lt_one hRn_pos]
+    linarith
+  have hK₀_bounds : ∀ θ : ℝ,
+      c_lo * (4 * x / R n) ≤ K₀ θ ∧ K₀ θ ≤ c_hi * (4 * x / R n) := by
+    intro θ
+    have hw_norm : ‖(R n : ℂ) * Complex.exp (θ * I)‖ = R n := by
+      rw [norm_mul, Complex.norm_real, Real.norm_eq_abs, abs_of_pos hRn_pos,
+        Complex.norm_exp_ofReal_mul_I, mul_one]
+    have hx_norm : ‖(x : ℂ)‖ = x := by
+      rw [Complex.norm_real, Real.norm_eq_abs, abs_of_pos hx0]
+    have h_lo1 : R n - x ≤ ‖(R n : ℂ) * Complex.exp (θ * I) - x‖ := by
+      have := norm_sub_norm_le ((R n : ℂ) * Complex.exp (θ * I)) x
+      rwa [hw_norm, hx_norm] at this
+    have h_lo2 : R n - x ≤ ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ := by
+      have := norm_sub_norm_le ((R n : ℂ) * Complex.exp (θ * I)) (-x)
+      rw [hw_norm, norm_neg, hx_norm, sub_neg_eq_add] at this
+      exact this
+    have h_hi1 : ‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ≤ R n + x := by
+      refine (norm_sub_le _ _).trans ?_
+      rw [hw_norm, hx_norm]
+    have h_hi2 : ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ≤ R n + x := by
+      refine (norm_add_le _ _).trans ?_
+      rw [hw_norm, hx_norm]
+    have h_den_lo : (R n - x) ^ 4 ≤
+        ‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 * ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2 := by
+      have h1 : (R n - x) ^ 2 ≤ ‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 :=
+        pow_le_pow_left₀ (by linarith) h_lo1 2
+      have h2 : (R n - x) ^ 2 ≤ ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2 :=
+        pow_le_pow_left₀ (by linarith) h_lo2 2
+      calc (R n - x) ^ 4 = (R n - x) ^ 2 * (R n - x) ^ 2 := by ring
+        _ ≤ _ := mul_le_mul h1 h2 (by positivity) (by positivity)
+    have h_den_hi :
+        ‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 * ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2 ≤
+        (R n + x) ^ 4 := by
+      have h1 : ‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 ≤ (R n + x) ^ 2 :=
+        pow_le_pow_left₀ (norm_nonneg _) h_hi1 2
+      have h2 : ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2 ≤ (R n + x) ^ 2 :=
+        pow_le_pow_left₀ (norm_nonneg _) h_hi2 2
+      calc ‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 * ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2
+        _ ≤ (R n + x) ^ 2 * (R n + x) ^ 2 := mul_le_mul h1 h2 (by positivity) (by positivity)
+        _ = (R n + x) ^ 4 := by ring
+    have h_num_nonneg : 0 ≤ (R n ^ 2 - x ^ 2) * (4 * x * R n) :=
+      mul_nonneg (sub_nonneg.mpr (sq_le_sq' (by linarith) hxR.le)) (by positivity)
+    have h_sub_pos : 0 < R n - x := by linarith
+    have h_add_pos : 0 < R n + x := by linarith
+    have h_den_pos : 0 < ‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 *
+        ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2 :=
+      mul_pos (sq_pos_of_pos (lt_of_lt_of_le h_sub_pos h_lo1))
+        (sq_pos_of_pos (lt_of_lt_of_le h_sub_pos h_lo2))
+    constructor
+    · have h1 : ((R n) ^ 2 - x ^ 2) * (4 * x * R n) / (R n + x) ^ 4 ≤ K₀ θ :=
+        div_le_div_of_nonneg_left h_num_nonneg h_den_pos h_den_hi
+      have h2 : c_lo * (4 * x / R n) ≤ ((R n) ^ 2 - x ^ 2) * (4 * x * R n) / (R n + x) ^ 4 := by
+        have h_eq_lhs : c_lo * (4 * x / R n) = ((R n - 20 * x) * (4 * x)) / R n ^ 2 := by
+          dsimp [c_lo]; field_simp [hRn_pos.ne']
+        rw [h_eq_lhs, div_le_div_iff₀ (sq_pos_of_pos hRn_pos) (pow_pos h_add_pos 4)]
+        have h_poly : (R n ^ 2 - x ^ 2) * (4 * x * R n) * R n ^ 2 -
+            (R n - 20 * x) * (4 * x) * (R n + x) ^ 4 =
+            4 * x * (16 * R n ^ 4 * x + 73 * R n ^ 3 * x ^ 2 + 116 * R n ^ 2 * x ^ 3 +
+              79 * R n * x ^ 4 + 20 * x ^ 5) := by ring
+        have h_pos : 0 ≤ 4 * x * (16 * R n ^ 4 * x + 73 * R n ^ 3 * x ^ 2 +
+            116 * R n ^ 2 * x ^ 3 + 79 * R n * x ^ 4 + 20 * x ^ 5) := by positivity
+        linarith
+      exact h2.trans h1
+    · have h1 : K₀ θ ≤ ((R n) ^ 2 - x ^ 2) * (4 * x * R n) / (R n - x) ^ 4 :=
+        div_le_div_of_nonneg_left h_num_nonneg (by positivity) h_den_lo
+      have h2 : ((R n) ^ 2 - x ^ 2) * (4 * x * R n) / (R n - x) ^ 4 ≤ c_hi * (4 * x / R n) := by
+        have h_eq_rhs : c_hi * (4 * x / R n) = ((R n + 20 * x) * (4 * x)) / R n ^ 2 := by
+          dsimp [c_hi]; field_simp [hRn_pos.ne']
+        rw [h_eq_rhs, div_le_div_iff₀ (pow_pos h_sub_pos 4) (sq_pos_of_pos hRn_pos)]
+        have h_poly : (R n + 20 * x) * (4 * x) * (R n - x) ^ 4 -
+            (R n ^ 2 - x ^ 2) * (4 * x * R n) * R n ^ 2 =
+            4 * x * (R n ^ 3 * x * (16 * R n - 73 * x) + R n * x ^ 3 * (116 * R n - 79 * x) +
+              20 * x ^ 5) := by ring
+        have h_pos : 0 ≤ 4 * x * (R n ^ 3 * x * (16 * R n - 73 * x) +
+            R n * x ^ 3 * (116 * R n - 79 * x) + 20 * x ^ 5) := by
+          have : 0 ≤ 16 * R n - 73 * x := by linarith
+          have : 0 ≤ 116 * R n - 79 * x := by linarith
+          positivity
+        linarith
+      exact h1.trans h2
+  -- Now bound the integral in `h_hd`
+  have h_split_int : ∫ θ in (-π / 2)..(π / 2), K₀ θ * Real.cos θ * u θ =
+      (∫ θ in (-π / 2)..(π / 2), K₀ θ * (T * R n * Real.cos θ ^ 2)) -
+      (∫ θ in (-π / 2)..(π / 2), K₀ θ * Real.cos θ * D θ) := by
+    have h_int1 : IntervalIntegrable (fun θ => K₀ θ * (T * R n * Real.cos θ ^ 2)) volume (-π / 2) (π / 2) :=
+      (hK₀_cont.mul (continuous_const.mul (Real.continuous_cos.pow 2))).intervalIntegrable _ _
+    have h_int2 : IntervalIntegrable (fun θ => K₀ θ * Real.cos θ * D θ) volume (-π / 2) (π / 2) :=
+      ((hK₀_cont.mul Real.continuous_cos).mul
+        ((continuous_const.mul Real.continuous_cos).sub hu_cont)).intervalIntegrable _ _
+    rw [← intervalIntegral.integral_sub h_int1 h_int2]
+    refine intervalIntegral.integral_congr fun θ _ => ?_
+    dsimp [D]
+    ring
+  have h_term1 : (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), K₀ θ * (T * R n * Real.cos θ ^ 2) ≤
+      c_hi * T * x := by
+    have h_pt : ∀ θ ∈ Set.Icc (-π / 2) (π / 2),
+        K₀ θ * (T * R n * Real.cos θ ^ 2) ≤ (c_hi * (4 * x / R n) * T * R n) * Real.cos θ ^ 2 := by
+      intro θ _
+      have := mul_le_mul_of_nonneg_right (hK₀_bounds θ).2 (by positivity : 0 ≤ T * R n * Real.cos θ ^ 2)
+      linarith [show c_hi * (4 * x / R n) * (T * R n * Real.cos θ ^ 2) =
+        c_hi * (4 * x / R n) * T * R n * Real.cos θ ^ 2 by ring]
+    have h_mono : (∫ θ in (-π / 2)..(π / 2), K₀ θ * (T * R n * Real.cos θ ^ 2)) ≤
+        ∫ θ in (-π / 2)..(π / 2), (c_hi * (4 * x / R n) * T * R n) * Real.cos θ ^ 2 := by
+      refine intervalIntegral.integral_mono_on (μ := volume) h_le_pi ?_ ?_ h_pt
+      · exact (hK₀_cont.mul (continuous_const.mul (Real.continuous_cos.pow 2))).intervalIntegrable _ _
+      · exact (continuous_const.mul (Real.continuous_cos.pow 2)).intervalIntegrable _ _
+    rw [intervalIntegral.integral_const_mul, integral_cos_sq_half_pi] at h_mono
+    have h_pi_ne : π ≠ 0 := Real.pi_ne_zero
+    calc (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), K₀ θ * (T * R n * Real.cos θ ^ 2)
+      _ ≤ (1 / (2 * π)) * ((c_hi * (4 * x / R n) * T * R n) * (π / 2)) :=
+          mul_le_mul_of_nonneg_left h_mono (by positivity)
+      _ = c_hi * T * x := by field_simp [h_pi_ne, hRn_pos.ne']; ring
+  have h_term2 : (c_lo * (4 * x / R n)) * (∫ θ in (-π / 2)..(π / 2), Real.cos θ * D θ) ≤
+      ∫ θ in (-π / 2)..(π / 2), K₀ θ * Real.cos θ * D θ := by
+    have h_pt : ∀ θ ∈ Set.Icc (-π / 2) (π / 2),
+        (c_lo * (4 * x / R n)) * (Real.cos θ * D θ) ≤ K₀ θ * Real.cos θ * D θ := by
+      intro θ hθ
+      have h_cos0 : 0 ≤ Real.cos θ := Real.cos_nonneg_of_mem_Icc ⟨by linarith [hθ.1], hθ.2⟩
+      have h_mul := mul_le_mul_of_nonneg_right (hK₀_bounds θ).1 (mul_nonneg h_cos0 (hD_nonneg θ hθ))
+      linarith [show K₀ θ * (Real.cos θ * D θ) = K₀ θ * Real.cos θ * D θ by ring]
+    have h_mono : (∫ θ in (-π / 2)..(π / 2), (c_lo * (4 * x / R n)) * (Real.cos θ * D θ)) ≤
+        ∫ θ in (-π / 2)..(π / 2), K₀ θ * Real.cos θ * D θ := by
+      refine intervalIntegral.integral_mono_on h_le_pi ?_ ?_ h_pt
+      · exact (continuous_const.mul (Real.continuous_cos.mul
+          ((continuous_const.mul Real.continuous_cos).sub hu_cont))).intervalIntegrable _ _
+      · exact ((hK₀_cont.mul Real.continuous_cos).mul
+          ((continuous_const.mul Real.continuous_cos).sub hu_cont)).intervalIntegrable _ _
+    rwa [intervalIntegral.integral_const_mul] at h_mono
+  have hD_eval : (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), Real.cos θ * D θ =
+      (T / 4) * R n - ((1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), Real.cos θ * u θ) := by
+    have h_eq : (fun θ : ℝ => Real.cos θ * D θ) =
+        fun θ => T * R n * Real.cos θ ^ 2 - Real.cos θ * u θ := by
+      ext θ; dsimp [D]; ring
+    have h_u_cont' : Continuous fun θ : ℝ => Real.cos θ * u θ := Real.continuous_cos.mul hu_cont
+    rw [h_eq, intervalIntegral.integral_sub
+      ((by fun_prop : Continuous fun θ : ℝ => T * R n * Real.cos θ ^ 2).intervalIntegrable
+        (-π / 2) (π / 2))
+      (h_u_cont'.intervalIntegrable (-π / 2) (π / 2)),
+      intervalIntegral.integral_const_mul, integral_cos_sq_half_pi]
+    have h_pi_ne : π ≠ 0 := Real.pi_ne_zero
+    rw [mul_sub]
+    congr 1
+    field_simp [h_pi_ne]
+    norm_num
+  have h_exp_le : (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2),
+      ((R n ^ 2 - x ^ 2) * (4 * x * R n * Real.cos θ) /
+        (‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 * ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2)) *
+        Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) ≤ (2 * T / 3) * x := by
+    have h_eq_K₀ : (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2),
+        ((R n ^ 2 - x ^ 2) * (4 * x * R n * Real.cos θ) /
+          (‖(R n : ℂ) * Complex.exp (θ * I) - x‖ ^ 2 * ‖(R n : ℂ) * Complex.exp (θ * I) + x‖ ^ 2)) *
+          Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) =
+        (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), K₀ θ * Real.cos θ * u θ := by
+      congr 1
+      refine intervalIntegral.integral_congr fun θ _ => ?_
+      dsimp [K₀, u]
+      ring
+    rw [h_eq_K₀, h_split_int, mul_sub]
+    have h_t2 : c_lo * (T - 4 * ((1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), Real.cos θ * u θ) / R n) * x ≤
+        (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), K₀ θ * Real.cos θ * D θ := by
+      have h_mul := mul_le_mul_of_nonneg_left h_term2 (by positivity : 0 ≤ 1 / (2 * π))
+      have h_lhs_eq : (1 / (2 * π)) * (c_lo * (4 * x / R n) * ∫ θ in (-π / 2)..(π / 2), Real.cos θ * D θ) =
+          c_lo * (4 * x / R n) * ((1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), Real.cos θ * D θ) := by ring
+      rw [h_lhs_eq, hD_eval] at h_mul
+      convert h_mul using 1
+      field_simp [hRn_pos.ne']
+    have h_m_le : (T - 4 * ((1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), Real.cos θ * u θ) / R n) ≥
+        5 * T / 12 := by
+      dsimp only [u]
+      rw [mul_div_assoc]
+      linarith [hn_big]
+    have h_c_bound : c_hi * T - c_lo * (5 * T / 12) ≤ 2 * T / 3 := by
+      dsimp [c_hi, c_lo]
+      have h_xR : 340 * x ≤ R n := by linarith
+      have h_div : x / R n ≤ 1 / 340 := by
+        rw [div_le_div_iff₀ hRn_pos (by norm_num)]
+        linarith
+      have h_rw : (1 + 20 * x / R n) * T - (1 - 20 * x / R n) * (5 * T / 12) =
+          (7 / 12 + 85 / 3 * (x / R n)) * T := by ring
+      rw [h_rw]
+      nlinarith [hT, h_div]
+    have h_t2' : c_lo * (5 * T / 12) * x ≤
+        (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), K₀ θ * Real.cos θ * D θ :=
+      (mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left h_m_le hc_lo_pos.le) hx0.le).trans h_t2
+    nlinarith [h_term1, h_t2', h_c_bound, hx0]
+  have h_final := h_hd.trans (Real.exp_le_exp.mpr h_exp_le)
+  rw [div_le_iff₀ hC₁] at h_final
+  linarith
+
+/-- Local Titchmarsh theorem: if `conv f g = 0` on `[0, T]` (`T > 0`), then either `f = 0` on
+`[0, T / 3]` or `g = 0` on `[0, T / 3]`. -/
+lemma titchmarsh_local {f g : ℝ → ℝ} {T : ℝ} (hT : 0 < T)
+    (hf : ContinuousOn f (Set.Icc 0 T)) (hg : ContinuousOn g (Set.Icc 0 T))
+    (hconv : ∀ t ∈ Set.Icc 0 T, conv f g t = 0) :
+    (∀ s ∈ Set.Icc 0 (T / 3), f s = 0) ∨ (∀ s ∈ Set.Icc 0 (T / 3), g s = 0) := by
+  let F := laplaceT f T
+  let G := laplaceT g T
+  by_cases hF0 : F = 0
+  · left
+    obtain ⟨M, hM⟩ := (isCompact_Icc.image_of_continuousOn
+      (continuous_abs.comp_continuousOn hf)).bddAbove
+    refine vanish_on_third_of_laplaceT_bound (C₁ := 1) hT hf (fun u hu => hM ⟨u, hu, rfl⟩)
+      (fun x _ => ?_)
+    rw [show laplaceT f T (x : ℂ) = F (x : ℂ) from rfl, hF0]
+    simp [Real.exp_pos _ |>.le]
+  by_cases hG0 : G = 0
+  · right
+    obtain ⟨M, hM⟩ := (isCompact_Icc.image_of_continuousOn
+      (continuous_abs.comp_continuousOn hg)).bddAbove
+    refine vanish_on_third_of_laplaceT_bound (C₁ := 1) hT hg (fun u hu => hM ⟨u, hu, rfl⟩)
+      (fun x _ => ?_)
+    rw [show laplaceT g T (x : ℂ) = G (x : ℂ) from rfl, hG0]
+    simp [Real.exp_pos _ |>.le]
+  obtain ⟨Mf', hMf'⟩ := (isCompact_Icc.image_of_continuousOn
+    (continuous_abs.comp_continuousOn hf)).bddAbove
+  obtain ⟨Mg', hMg'⟩ := (isCompact_Icc.image_of_continuousOn
+    (continuous_abs.comp_continuousOn hg)).bddAbove
+  let Mf := max Mf' 1
+  let Mg := max Mg' 1
+  have hMf : ∀ u ∈ Set.Icc 0 T, |f u| ≤ Mf := fun u hu => (hMf' ⟨u, hu, rfl⟩).trans (le_max_left _ _)
+  have hMg : ∀ v ∈ Set.Icc 0 T, |g v| ≤ Mg := fun v hv => (hMg' ⟨v, hv, rfl⟩).trans (le_max_left _ _)
+  have hMf0 : 0 < Mf := lt_of_lt_of_le zero_lt_one (le_max_right _ _)
+  have hMg0 : 0 < Mg := lt_of_lt_of_le zero_lt_one (le_max_right _ _)
+  let C₁ : ℝ := T * Mf
+  let C₂ : ℝ := T * Mg
+  let C : ℝ := T ^ 2 * Mf * Mg
+  have hC₁ : 0 < C₁ := mul_pos hT hMf0
+  have hC₂ : 0 < C₂ := mul_pos hT hMg0
+  have hC : 0 < C := mul_pos (mul_pos (sq_pos_of_pos hT) hMf0) hMg0
+  have hF_diff : Differentiable ℂ F := differentiable_laplaceT hT.le hf
+  have hG_diff : Differentiable ℂ G := differentiable_laplaceT hT.le hg
+  choose R hR_mem hR_F hR_G using fun n : ℕ =>
+    exists_radius_avoiding_zeros hF_diff hG_diff hF0 hG0 n
+  let mF : ℕ → ℝ := fun n => (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2),
+    Real.cos θ * Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁)
+  let mG : ℕ → ℝ := fun n => (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2),
+    Real.cos θ * Real.log (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂)
+  let K_const : ℝ := (1 / π) * |Real.log (C / (C₁ * C₂))|
+  have hm_sum : ∀ n : ℕ, mF n + mG n ≤ (T / 4) * R n + K_const := by
+    intro n
+    have hRn_pos : 0 < R n := by linarith [(hR_mem n).1]
+    have h_le_pi : (-π / 2 : ℝ) ≤ π / 2 := by linarith [Real.pi_pos]
+    have h_cont_F : Continuous (fun θ : ℝ =>
+        Real.cos θ * Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁)) := by
+      refine Real.continuous_cos.mul (Continuous.log ?_ fun θ =>
+        div_ne_zero (norm_ne_zero_iff.mpr (hR_F n θ)) hC₁.ne')
+      exact Continuous.div_const (hF_diff.continuous.comp (continuous_const.mul
+        (Complex.continuous_exp.comp (Complex.continuous_ofReal.mul continuous_const)))).norm C₁
+    have h_cont_G : Continuous (fun θ : ℝ =>
+        Real.cos θ * Real.log (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂)) := by
+      refine Real.continuous_cos.mul (Continuous.log ?_ fun θ =>
+        div_ne_zero (norm_ne_zero_iff.mpr (hR_G n θ)) hC₂.ne')
+      exact Continuous.div_const (hG_diff.continuous.comp (continuous_const.mul
+        (Complex.continuous_exp.comp (Complex.continuous_ofReal.mul continuous_const)))).norm C₂
+    have h_pt : ∀ θ ∈ Set.Icc (-π / 2) (π / 2),
+        Real.cos θ * Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) +
+          Real.cos θ * Real.log (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂) ≤
+        |Real.log (C / (C₁ * C₂))| * Real.cos θ + T * R n * Real.cos θ ^ 2 := by
+      intro θ hθ
+      have h_cos0 : 0 ≤ Real.cos θ := Real.cos_nonneg_of_mem_Icc ⟨by linarith [hθ.1], hθ.2⟩
+      have hw_re : 0 ≤ ((R n : ℂ) * Complex.exp (θ * I)).re := by
+        simp only [Complex.mul_re, Complex.ofReal_re, Complex.ofReal_im, Complex.exp_ofReal_mul_I_re,
+          Complex.exp_ofReal_mul_I_im, zero_mul, sub_zero]
+        exact mul_nonneg hRn_pos.le h_cos0
+      have h_mul_ub := norm_laplaceT_mul_le hT.le hf hg hMf hMg hMf0.le hMg0.le hconv hw_re
+      simp only [Complex.mul_re, Complex.ofReal_re, Complex.ofReal_im, Complex.exp_ofReal_mul_I_re,
+        Complex.exp_ofReal_mul_I_im, zero_mul, sub_zero] at h_mul_ub
+      have h_div_ub : ‖F ((R n : ℂ) * Complex.exp (θ * I)) * G ((R n : ℂ) * Complex.exp (θ * I))‖ /
+          (C₁ * C₂) ≤ (C / (C₁ * C₂)) * Real.exp (T * (R n * Real.cos θ)) := by
+        rw [show (C / (C₁ * C₂)) * Real.exp (T * (R n * Real.cos θ)) =
+            (C * Real.exp (T * (R n * Real.cos θ))) / (C₁ * C₂) by ring,
+          div_le_div_iff_of_pos_right (mul_pos hC₁ hC₂)]
+        calc ‖F ((R n : ℂ) * Complex.exp (θ * I)) * G ((R n : ℂ) * Complex.exp (θ * I))‖
+          _ ≤ C * Real.exp (T * (R n * Real.cos θ)) := h_mul_ub
+      have h_pos_F : 0 < ‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁ :=
+        div_pos (norm_pos_iff.mpr (hR_F n θ)) hC₁
+      have h_pos_G : 0 < ‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂ :=
+        div_pos (norm_pos_iff.mpr (hR_G n θ)) hC₂
+      have h_log_sum : Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) +
+          Real.log (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂) ≤
+          Real.log (C / (C₁ * C₂)) + T * R n * Real.cos θ := by
+        rw [← Real.log_mul h_pos_F.ne' h_pos_G.ne',
+          show (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) *
+            (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂) =
+            ‖F ((R n : ℂ) * Complex.exp (θ * I)) * G ((R n : ℂ) * Complex.exp (θ * I))‖ /
+              (C₁ * C₂) by rw [norm_mul]; ring]
+        have h_log := Real.log_le_log (mul_pos h_pos_F h_pos_G |>.trans_eq
+          (by rw [norm_mul]; ring)) h_div_ub
+        rw [Real.log_mul (div_pos hC (mul_pos hC₁ hC₂)).ne' (Real.exp_pos _).ne',
+          Real.log_exp] at h_log
+        linarith
+      calc Real.cos θ * Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) +
+            Real.cos θ * Real.log (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂)
+        _ = Real.cos θ * (Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) +
+              Real.log (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂)) := by ring
+        _ ≤ Real.cos θ * (Real.log (C / (C₁ * C₂)) + T * R n * Real.cos θ) :=
+            mul_le_mul_of_nonneg_left h_log_sum h_cos0
+        _ ≤ Real.cos θ * (|Real.log (C / (C₁ * C₂))| + T * R n * Real.cos θ) := by
+            gcongr
+            exact le_abs_self _
+        _ = |Real.log (C / (C₁ * C₂))| * Real.cos θ + T * R n * Real.cos θ ^ 2 := by ring
+    have h_int_rhs : ∫ θ in (-π / 2)..(π / 2),
+        (|Real.log (C / (C₁ * C₂))| * Real.cos θ + T * R n * Real.cos θ ^ 2) =
+        2 * |Real.log (C / (C₁ * C₂))| + T * R n * (π / 2) := by
+      rw [intervalIntegral.integral_add
+        ((by fun_prop : Continuous fun θ : ℝ => |Real.log (C / (C₁ * C₂))| * Real.cos θ).intervalIntegrable
+          (-π / 2) (π / 2))
+        ((by fun_prop : Continuous fun θ : ℝ => T * R n * Real.cos θ ^ 2).intervalIntegrable
+          (-π / 2) (π / 2)),
+        intervalIntegral.integral_const_mul, intervalIntegral.integral_const_mul,
+        integral_cos_half_pi, integral_cos_sq_half_pi]
+      ring
+    have h_sum_int : mF n + mG n = (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2),
+        (Real.cos θ * Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) +
+          Real.cos θ * Real.log (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂)) := by
+      simp only [mF, mG]
+      rw [← mul_add, ← intervalIntegral.integral_add (h_cont_F.intervalIntegrable _ _)
+        (h_cont_G.intervalIntegrable _ _)]
+    rw [h_sum_int]
+    have h_mono : (∫ θ in (-π / 2)..(π / 2),
+          (Real.cos θ * Real.log (‖F ((R n : ℂ) * Complex.exp (θ * I))‖ / C₁) +
+            Real.cos θ * Real.log (‖G ((R n : ℂ) * Complex.exp (θ * I))‖ / C₂))) ≤
+        ∫ θ in (-π / 2)..(π / 2),
+          (|Real.log (C / (C₁ * C₂))| * Real.cos θ + T * R n * Real.cos θ ^ 2) := by
+      refine intervalIntegral.integral_mono_on (μ := volume) h_le_pi ?_ ?_ h_pt
+      · exact (h_cont_F.add h_cont_G).intervalIntegrable _ _
+      · exact ((continuous_const.mul Real.continuous_cos).add
+          (continuous_const.mul (Real.continuous_cos.pow 2))).intervalIntegrable _ _
+    rw [h_int_rhs] at h_mono
+    have h_pi_ne : π ≠ 0 := Real.pi_ne_zero
+    calc (1 / (2 * π)) * ∫ θ in (-π / 2)..(π / 2), _
+      _ ≤ (1 / (2 * π)) * (2 * |Real.log (C / (C₁ * C₂))| + T * R n * (π / 2)) :=
+          mul_le_mul_of_nonneg_left h_mono (by positivity)
+      _ = (T / 4) * R n + K_const := by
+          dsimp [K_const]
+          field_simp [h_pi_ne]
+          ring
+  have h_freq : (∃ᶠ n in atTop, mF n / R n ≤ 7 * T / 48) ∨
+      (∃ᶠ n in atTop, mG n / R n ≤ 7 * T / 48) := by
+    obtain ⟨N, hN⟩ := exists_nat_gt (24 * K_const / T)
+    have h_ev : ∀ᶠ n in atTop, mF n / R n ≤ 7 * T / 48 ∨ mG n / R n ≤ 7 * T / 48 := by
+      rw [Filter.eventually_atTop]
+      refine ⟨N, fun n hn => ?_⟩
+      have hRn_pos : 0 < R n := by linarith [(hR_mem n).1]
+      have hN_le : (N : ℝ) ≤ n := Nat.cast_le.mpr hn
+      have h_K_le : K_const / R n ≤ T / 24 := by
+        rw [div_le_div_iff₀ hRn_pos (by norm_num)]
+        have h1 : 24 * K_const < T * (N : ℝ) := by
+          rw [← div_lt_iff₀' hT]
+          exact hN
+        have h2 : T * (N : ℝ) ≤ T * R n := mul_le_mul_of_nonneg_left (by linarith [(hR_mem n).1]) hT.le
+        linarith
+      have h_sum_div : mF n / R n + mG n / R n ≤ 7 * T / 24 := by
+        have h_d := div_le_div_of_nonneg_right (hm_sum n) hRn_pos.le
+        rw [add_div, add_div, mul_div_cancel_right₀ _ hRn_pos.ne'] at h_d
+        linarith
+      by_contra h_neither
+      push Not at h_neither
+      linarith
+    by_contra h_not
+    push Not at h_not
+    obtain ⟨n, h1, h2, h3⟩ := (h_ev.and (h_not.1.and h_not.2)).exists
+    rcases h1 with hF | hG
+    · exact (not_le_of_gt h2) hF
+    · exact (not_le_of_gt h3) hG
+  rcases h_freq with hF_freq | hG_freq
+  · left
+    refine vanish_on_third_of_laplaceT_bound (C₁ := C₁) hT hf hMf ?_
+    exact laplaceT_bound_of_freq hT hC₁ hF_diff
+      (fun y => norm_laplaceT_le_of_re_nonpos hT.le hMf (by simp))
+      (fun z hz => norm_laplaceT_le_of_re_nonneg hT.le hMf hz)
+      hR_mem hR_F hF_freq
+  · right
+    refine vanish_on_third_of_laplaceT_bound (C₁ := C₂) hT hg hMg ?_
+    exact laplaceT_bound_of_freq hT hC₂ hG_diff
+      (fun y => norm_laplaceT_le_of_re_nonpos hT.le hMg (by simp))
+      (fun z hz => norm_laplaceT_le_of_re_nonneg hT.le hMg hz)
+      hR_mem hR_G hG_freq
+
+/-- **Titchmarsh's convolution theorem** on `[0, T]`: if `f, g` are continuous on `[0, T]` (`0 < T`)
+and `(f * g)(t) = 0` for all `t ∈ [0, T]`, then there exist `a, b ≥ 0` with `T ≤ a + b` such that
+`f = 0` on `[0, a)` and `g = 0` on `[0, b)`. -/
+theorem titchmarsh_convolution {T : ℝ} (hT : 0 < T) {f g : ℝ → ℝ}
+    (hf : ContinuousOn f (Set.Icc 0 T)) (hg : ContinuousOn g (Set.Icc 0 T))
+    (hconv : ∀ t ∈ Set.Icc 0 T, conv f g t = 0) :
+    ∃ a b : ℝ, 0 ≤ a ∧ 0 ≤ b ∧ T ≤ a + b ∧
+      (∀ s ∈ Set.Ico 0 a, f s = 0) ∧ (∀ s ∈ Set.Ico 0 b, g s = 0) := by
+  let S_f : Set ℝ := { x ∈ Set.Icc 0 T | ∀ s ∈ Set.Ico 0 x, f s = 0 }
+  let S_g : Set ℝ := { y ∈ Set.Icc 0 T | ∀ s ∈ Set.Ico 0 y, g s = 0 }
+  have hSf_ne : S_f.Nonempty := ⟨0, ⟨le_rfl, hT.le⟩, fun _ hs => by linarith [hs.1, hs.2]⟩
+  have hSg_ne : S_g.Nonempty := ⟨0, ⟨le_rfl, hT.le⟩, fun _ hs => by linarith [hs.1, hs.2]⟩
+  have hSf_bdd : BddAbove S_f := ⟨T, fun _ hx => hx.1.2⟩
+  have hSg_bdd : BddAbove S_g := ⟨T, fun _ hy => hy.1.2⟩
+  let a := sSup S_f
+  let b := sSup S_g
+  have ha0 : 0 ≤ a := le_csSup hSf_bdd ⟨⟨le_rfl, hT.le⟩, fun _ hs => by linarith [hs.1, hs.2]⟩
+  have hb0 : 0 ≤ b := le_csSup hSg_bdd ⟨⟨le_rfl, hT.le⟩, fun _ hs => by linarith [hs.1, hs.2]⟩
+  have haT : a ≤ T := csSup_le hSf_ne fun _ hx => hx.1.2
+  have hbT : b ≤ T := csSup_le hSg_ne fun _ hy => hy.1.2
+  have ha_van : ∀ s ∈ Set.Ico 0 a, f s = 0 := by
+    intro s hs
+    obtain ⟨x, hx, hsx⟩ := (lt_csSup_iff hSf_bdd hSf_ne).mp hs.2
+    exact hx.2 s ⟨hs.1, hsx⟩
+  have hb_van : ∀ s ∈ Set.Ico 0 b, g s = 0 := by
+    intro s hs
+    obtain ⟨y, hy, hsy⟩ := (lt_csSup_iff hSg_bdd hSg_ne).mp hs.2
+    exact hy.2 s ⟨hs.1, hsy⟩
+  refine ⟨a, b, ha0, hb0, ?_, ha_van, hb_van⟩
+  by_contra hlt
+  push Not at hlt
+  let T₁ := T - (a + b)
+  have hT₁ : 0 < T₁ := by linarith
+  let f₁ : ℝ → ℝ := fun u => f (a + u)
+  let g₁ : ℝ → ℝ := fun v => g (b + v)
+  have hf₁ : ContinuousOn f₁ (Set.Icc 0 T₁) := by
+    refine hf.comp (continuous_const.add continuous_id).continuousOn fun u hu => ?_
+    exact ⟨by linarith [hu.1], by linarith [hu.2, hb0]⟩
+  have hg₁ : ContinuousOn g₁ (Set.Icc 0 T₁) := by
+    refine hg.comp (continuous_const.add continuous_id).continuousOn fun v hv => ?_
+    exact ⟨by linarith [hv.1], by linarith [hv.2, ha0]⟩
+  have hconv₁ : ∀ t ∈ Set.Icc 0 T₁, conv f₁ g₁ t = 0 := by
+    intro t ht
+    rw [conv_shift ha0 hb0 ha_van hb_van ht.1
+      (hf.mono (Set.Icc_subset_Icc_right (by linarith [ht.2])))
+      (hg.mono (Set.Icc_subset_Icc_right (by linarith [ht.2])))]
+    exact hconv (a + b + t) ⟨by linarith [ht.1], by linarith [ht.2]⟩
+  rcases titchmarsh_local hT₁ hf₁ hg₁ hconv₁ with h_f₁ | h_g₁
+  · have h_mem : a + T₁ / 3 ∈ S_f := by
+      refine ⟨⟨by linarith, by linarith⟩, fun s hs => ?_⟩
+      by_cases hsa : s < a
+      · exact ha_van s ⟨hs.1, hsa⟩
+      · push Not at hsa
+        have h_eq : f s = f₁ (s - a) := by simp [f₁]
+        rw [h_eq]
+        exact h_f₁ (s - a) ⟨by linarith, by linarith [hs.2]⟩
+    have := le_csSup hSf_bdd h_mem
+    linarith
+  · have h_mem : b + T₁ / 3 ∈ S_g := by
+      refine ⟨⟨by linarith, by linarith⟩, fun s hs => ?_⟩
+      by_cases hsb : s < b
+      · exact hb_van s ⟨hs.1, hsb⟩
+      · push Not at hsb
+        have h_eq : g s = g₁ (s - b) := by simp [g₁]
+        rw [h_eq]
+        exact h_g₁ (s - b) ⟨by linarith, by linarith [hs.2]⟩
+    have := le_csSup hSg_bdd h_mem
+    linarith
+
+/-- **Titchmarsh's no-zero-divisors theorem**: if `f, g : ℝ → ℝ` are continuous on `[0, ∞)` and
+`(f * g)(t) = 0` for all `t ≥ 0`, then either `f = 0` on `[0, ∞)` or `g = 0` on `[0, ∞)`. -/
+theorem titchmarsh_no_zero_divisors {f g : ℝ → ℝ}
+    (hf : ContinuousOn f (Set.Ici 0)) (hg : ContinuousOn g (Set.Ici 0))
+    (hconv : ∀ t ≥ 0, conv f g t = 0) :
+    (∀ t ≥ 0, f t = 0) ∨ (∀ t ≥ 0, g t = 0) := by
+  by_contra h_neither
+  push Not at h_neither
+  obtain ⟨⟨t₁, ht₁, hf_ne⟩, ⟨t₂, ht₂, hg_ne⟩⟩ := h_neither
+  let T := 2 * (max t₁ t₂ + 1)
+  have hT : 0 < T := by positivity
+  obtain ⟨a, b, ha0, hb0, hab, ha_van, hb_van⟩ := titchmarsh_convolution hT
+    (hf.mono (fun _ hu => hu.1)) (hg.mono (fun _ hv => hv.1))
+    (fun t ht => hconv t ht.1)
+  have h_or : max t₁ t₂ + 1 ≤ a ∨ max t₁ t₂ + 1 ≤ b := by
+    by_contra h_both
+    push Not at h_both
+    linarith
+  rcases h_or with ha_big | hb_big
+  · exact hf_ne (ha_van t₁ ⟨ht₁, lt_of_le_of_lt (le_max_left t₁ t₂) (by linarith)⟩)
+  · exact hg_ne (hb_van t₂ ⟨ht₂, lt_of_le_of_lt (le_max_right t₁ t₂) (by linarith)⟩)
+
+end Titchmarsh
 
 end TitchmarshConvolution
