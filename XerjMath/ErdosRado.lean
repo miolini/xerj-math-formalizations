@@ -1,540 +1,294 @@
+/-
+Copyright (c) 2026 Xerj Math. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+-/
 module
 
-public import Mathlib.Combinatorics.SimpleGraph.Clique
 public import Mathlib.Data.Sym.Sym2
 public import Mathlib.SetTheory.Cardinal.Arithmetic
-public import Mathlib.SetTheory.Cardinal.Continuum
-
-import Mathlib.SetTheory.Cardinal.Order
-import Mathlib.SetTheory.Ordinal.Basic
+public import Mathlib.SetTheory.Cardinal.Ordinal
 
 /-!
-# The Erdős–Rado Theorem
+# Erdős-Rado Theorem
 
-This file formalizes the **Erdős–Rado partition theorem** (1956), generalizing Ramsey's theorem
-to uncountable cardinals:
+This file formalizes the Erdős-Rado partition theorem (1956) for pairs: for any infinite
+cardinal `κ`, `(2^κ)^+ → (κ^+)^2_κ`. That is, every `κ`-coloring of the unordered pairs of a
+set of cardinality strictly greater than `2^κ` (equivalently, at least `(2^κ)^+`) admits a
+monochromatic subset of cardinality strictly greater than `κ` (at least `κ^+`).
 
-$$\left(\exp_r(\kappa)\right)^+ \to (\kappa^+)^{r+1}_\kappa$$
+The proof constructs the canonical Erdős-Rado branching tree of height `θ = (κ^+).ord`:
+nodes at level `α < θ` are indexed by `α`-sequences of colors `g : Set.Iio α → C`, each
+choosing at most one witness in `V` consistent with all proper prefixes of `g`. The union `T`
+of all chosen witnesses has cardinality at most `2^κ < #V`, so some `z ∈ V \ T` exists.
+Following `z` down the tree produces an injective `θ`-sequence in `V` whose induced `κ`-coloring
+by `z` has a monochromatic fiber of cardinality `κ^+` by the infinite pigeonhole principle.
 
-for every infinite cardinal `κ` and natural number `r`, where `exp_0(κ) = κ` and
-`exp_{r+1}(κ) = 2 ^ exp_r(κ)`.
+Main definitions and theorems:
 
-## Main results
-
-* `ErdosRado.iterExp`: the iterated base-2 cardinal exponential `exp_r(κ)`.
-* `ErdosRado.erdos_rado_finset`: for any `r : ℕ`, infinite cardinal `κ`, type `α` with
-  `iterExp r κ < #α`, color type `γ` with `#γ ≤ κ`, and coloring `c : Finset α → γ`, there exist
-  a color `i : γ` and a subset `H : Set α` with `κ < #H` such that `c s = i` for every
-  `(r + 1)`-element subset `s ⊆ H`.
-* `ErdosRado.erdos_rado_pairs`: the classic pairs case `(2 ^ κ)^+ → (κ^+)^2_κ` for symmetric
-  colorings `c : α → α → γ`.
-* `ErdosRado.erdos_rado_sym2`: the pairs case for unordered-pair colorings `c : Sym2 α → γ`.
-* `ErdosRado.erdos_rado_graph`: every simple graph on a type of cardinality `> 2 ^ κ` contains a
-  clique or independent set of cardinality `> κ`.
-* `ErdosRado.erdos_rado_continuum`: `(2 ^ ℵ₀)^+ → (ℵ₁)^2_{ℵ₀}` (any countable coloring of pairs
-  from a set of size `> 𝔠` has an uncountable monochromatic subset).
+- `IsMonochromatic c H γ`: Every pair of distinct elements of `H : Set V` has color `γ`.
+- `erdos_rado`: If `ℵ₀ ≤ κ`, `#C ≤ κ`, and `2 ^ κ < #V`, then any `c : Sym2 V → C` admits
+  `H : Set V` and `γ : C` with `κ < #H` and `IsMonochromatic c H γ`.
+- `erdos_rado_succ`: Equivalent `(2^κ)^+ → (κ^+)^2_κ` formulation with `Order.succ`.
+- `erdos_rado_symm`: Formulation for a symmetric binary coloring `f : V → V → C`.
 -/
 
 public section
 
 namespace ErdosRado
 
-open Cardinal
-open scoped Cardinal
+open Cardinal Classical
 
 universe u
 
-/-- Iterated base-2 cardinal exponentiation: `iterExp 0 κ = κ` and
-`iterExp (r + 1) κ = 2 ^ iterExp r κ`. -/
-@[expose] def iterExp : ℕ → Cardinal.{u} → Cardinal.{u}
-  | 0, κ => κ
-  | r + 1, κ => 2 ^ iterExp r κ
+/-- A subset `H : Set V` is monochromatic of color `γ` under `c : Sym2 V → C` if all pairs
+of distinct elements in `H` receive color `γ`. -/
+def IsMonochromatic {V C : Type*} (c : Sym2 V → C) (H : Set V) (γ : C) : Prop :=
+  ∀ x ∈ H, ∀ y ∈ H, x ≠ y → c s(x, y) = γ
 
-@[simp]
-theorem iterExp_zero (κ : Cardinal.{u}) : iterExp 0 κ = κ := rfl
+section TreeConstruction
 
-@[simp]
-theorem iterExp_succ (r : ℕ) (κ : Cardinal.{u}) :
-    iterExp (r + 1) κ = 2 ^ iterExp r κ := rfl
+variable {V C : Type u} (c : Sym2 V → C)
 
-private lemma le_iterExp (r : ℕ) (κ : Cardinal.{u}) : κ ≤ iterExp r κ := by
-  induction r with
-  | zero => exact le_rfl
-  | succ r ih => exact ih.trans (Cardinal.cantor (iterExp r κ)).le
+/-- A branch of length `α` in the Erdős-Rado tree is a function `Set.Iio α → C`. -/
+private abbrev Branch (C : Type u) (α : Ordinal.{u}) := Set.Iio α → C
 
-private lemma aleph0_le_iterExp (r : ℕ) {κ : Cardinal.{u}} (hκ : ℵ₀ ≤ κ) :
-    ℵ₀ ≤ iterExp r κ :=
-  hκ.trans (le_iterExp r κ)
+/-- Restriction of a branch of length `α` to a smaller ordinal `β < α`. -/
+private def restrictBranch {α β : Ordinal.{u}} (hβα : β < α) (g : Branch C α) : Branch C β :=
+  fun ⟨δ, hδ⟩ => g ⟨δ, hδ.trans hβα⟩
 
-private lemma power_nat_le_self {μ : Cardinal.{u}} (hμ : ℵ₀ ≤ μ) (n : ℕ) :
-    μ ^ (n : Cardinal.{u}) ≤ μ := by
-  induction n with
-  | zero =>
-    rw [Nat.cast_zero, power_zero]
-    exact one_le_aleph0.trans hμ
-  | succ n ih =>
-    rw [Nat.cast_succ, power_add, power_one]
-    calc μ ^ (n : Cardinal.{u}) * μ ≤ μ * μ := mul_le_mul' ih le_rfl
-      _ = μ := mul_eq_self hμ
+/-- Transfinite recursive construction of the Erdős-Rado tree: `treeNode c α g` picks
+an element of `V` (if one exists) that is distinct from all ancestors `treeNode c β (g|_{<β})`
+and has the prescribed color `g β` with each ancestor. -/
+private noncomputable def treeNode : (α : Ordinal.{u}) → Branch C α → Option V :=
+  WellFounded.fix Ordinal.lt_wf fun α rec g =>
+    let candidates : Set V :=
+      { v : V | ∀ (β : Ordinal.{u}) (hβ : β < α) (x : V),
+        rec β hβ (restrictBranch hβ g) = some x → v ≠ x ∧ c s(x, v) = g ⟨β, hβ⟩ }
+    if h : candidates.Nonempty then some h.choose else none
 
-private lemma two_power_mul_two_power {μ : Cardinal.{u}} (hμ : ℵ₀ ≤ μ) :
-    (2 : Cardinal.{u}) ^ μ * (2 : Cardinal.{u}) ^ μ = (2 : Cardinal.{u}) ^ μ :=
-  mul_eq_self (hμ.trans (Cardinal.cantor μ).le)
+private lemma treeNode_spec {α : Ordinal.{u}} {g : Branch C α} {x : V}
+    (hx : treeNode c α g = some x) :
+    ∀ (β : Ordinal.{u}) (hβ : β < α) (y : V),
+      treeNode c β (restrictBranch hβ g) = some y → x ≠ y ∧ c s(y, x) = g ⟨β, hβ⟩ := by
+  dsimp only [treeNode] at hx
+  rw [WellFounded.fix_eq] at hx
+  dsimp only at hx
+  split_ifs at hx with hne
+  obtain rfl : hne.choose = x := Option.some.inj hx
+  exact hne.choose_spec
 
-private lemma two_power_add_two_power {μ : Cardinal.{u}} (hμ : ℵ₀ ≤ μ) :
-    (2 : Cardinal.{u}) ^ μ + (2 : Cardinal.{u}) ^ μ = (2 : Cardinal.{u}) ^ μ :=
-  add_eq_self (hμ.trans (Cardinal.cantor μ).le)
+private lemma treeNode_eq_some_of_nonempty {α : Ordinal.{u}} {g : Branch C α}
+    (hne : { v : V | ∀ (β : Ordinal.{u}) (hβ : β < α) (y : V),
+      treeNode c β (restrictBranch hβ g) = some y → v ≠ y ∧ c s(y, v) = g ⟨β, hβ⟩ }.Nonempty) :
+    ∃ x : V, treeNode c α g = some x := by
+  dsimp only [treeNode]
+  rw [WellFounded.fix_eq]
+  dsimp only
+  split_ifs with h_non
+  · exact ⟨_, rfl⟩
+  · exact absurd hne h_non
 
-private lemma two_power_power_self {μ : Cardinal.{u}} (hμ : ℵ₀ ≤ μ) :
-    ((2 : Cardinal.{u}) ^ μ) ^ μ = (2 : Cardinal.{u}) ^ μ := by
-  rw [← power_mul, mul_eq_self hμ]
+/-- The set of all elements of `V` appearing at levels `< θ` in the Erdős-Rado tree. -/
+private def treeRange (θ : Ordinal.{u}) : Set V :=
+  { x : V | ∃ (α : Set.Iio θ) (g : Branch C α.1), treeNode c α.1 g = some x }
 
-private lemma two_power_ne_zero (μ : Cardinal.{u}) : (2 : Cardinal.{u}) ^ μ ≠ 0 :=
-  ((by exact zero_le : (0 : Cardinal.{u}) ≤ μ).trans_lt (Cardinal.cantor μ)).ne'
+private lemma mk_treeRange_le {κ : Cardinal.{u}} (hκ : aleph0 ≤ κ) (hC : #C ≤ κ) :
+    #(treeRange c (Order.succ κ).ord) ≤ 2 ^ κ := by
+  let θ := (Order.succ κ).ord
+  let idx := Σ (α : Set.Iio θ), Branch C α.1
+  let f : treeRange c θ → idx := fun y =>
+    ⟨Classical.choose y.2, Classical.choose (Classical.choose_spec y.2)⟩
+  have hf_inj : Function.Injective f := by
+    intro ⟨x₁, h₁⟩ ⟨x₂, h₂⟩ heq
+    have hs₁ : treeNode c (Classical.choose h₁).1 (Classical.choose (Classical.choose_spec h₁)) = some x₁ :=
+      Classical.choose_spec (Classical.choose_spec h₁)
+    have hs₂ : treeNode c (Classical.choose h₂).1 (Classical.choose (Classical.choose_spec h₂)) = some x₂ :=
+      Classical.choose_spec (Classical.choose_spec h₂)
+    have hfn : ∀ (p q : idx), p = q → treeNode c p.1.1 p.2 = treeNode c q.1.1 q.2 := by
+      intro p q h; rw [h]
+    exact Subtype.ext (Option.some.inj (hs₁.symm.trans ((hfn _ _ heq).trans hs₂)))
+  have h_lift_le : Cardinal.lift.{u + 1, u} #(treeRange c θ) ≤ #idx := by
+    have hinj : Function.Injective (fun y : ULift.{u + 1, u} (treeRange c θ) => f y.down) :=
+      fun y₁ y₂ heq => congrArg ULift.up (hf_inj heq)
+    simpa [Cardinal.mk_uLift] using Cardinal.mk_le_of_injective hinj
+  have h_branch_le : ∀ α : Set.Iio θ, #(Branch C α.1) ≤ Cardinal.lift.{u + 1, u} (2 ^ κ) := by
+    intro ⟨α, hα⟩
+    have hα_lt : α.card < Order.succ κ := Cardinal.lt_ord.mp hα
+    have hα_le : α.card ≤ κ := Order.lt_succ_iff.mp hα_lt
+    have hpi : #(Branch C α) = Cardinal.lift.{u + 1, u} (#C ^ α.card) := by
+      unfold Branch
+      rw [Cardinal.mk_pi, Cardinal.prod_const, Ordinal.cardinalMk_Iio, Cardinal.lift_power]
+      simp only [Cardinal.lift_lift]
+    rw [hpi]
+    refine Cardinal.lift_le.mpr ?_
+    have h1 : #C ^ α.card ≤ κ ^ κ := by
+      refine le_trans (Cardinal.power_le_power_right hC) ?_
+      by_cases hκ0 : κ = 0
+      · exfalso; rw [hκ0] at hκ; exact absurd hκ (by simp)
+      · exact Cardinal.power_le_power_left hκ0 hα_le
+    rwa [Cardinal.power_self_eq hκ] at h1
+  have h_idx_le : #idx ≤ Cardinal.lift.{u + 1, u} (2 ^ κ) := by
+    unfold idx
+    rw [Cardinal.mk_sigma]
+    have hsum : (Cardinal.sum fun α : Set.Iio θ => #(Branch C α.1)) ≤
+        Cardinal.sum (fun _ : Set.Iio θ => Cardinal.lift.{u + 1, u} (2 ^ κ)) :=
+      Cardinal.sum_le_sum _ _ h_branch_le
+    rw [Cardinal.sum_const, Ordinal.cardinalMk_Iio, Cardinal.card_ord] at hsum
+    simp only [Cardinal.lift_lift] at hsum
+    have hsucc_le : Order.succ κ ≤ 2 ^ κ := Order.succ_le_of_lt (Cardinal.cantor κ)
+    have h2k_inf : aleph0 ≤ (2 : Cardinal.{u}) ^ κ := hκ.trans (le_of_lt (Cardinal.cantor κ))
+    have hmul : Cardinal.lift.{u + 1, u} (Order.succ κ) * Cardinal.lift.{u + 1, u} (2 ^ κ) ≤
+        Cardinal.lift.{u + 1, u} (2 ^ κ) := by
+      rw [← Cardinal.lift_mul]
+      refine Cardinal.lift_le.mpr ?_
+      calc Order.succ κ * (2 : Cardinal.{u}) ^ κ
+          ≤ 2 ^ κ * 2 ^ κ := by gcongr
+        _ = 2 ^ κ := by rw [Cardinal.mul_eq_max h2k_inf h2k_inf, max_self]
+    exact hsum.trans hmul
+  exact Cardinal.lift_le.mp (h_lift_le.trans h_idx_le)
 
-private lemma power_le_two_power {a b μ : Cardinal.{u}} (hμ : ℵ₀ ≤ μ)
-    (ha : a ≤ (2 : Cardinal.{u}) ^ μ) (hb : b ≤ μ) : a ^ b ≤ (2 : Cardinal.{u}) ^ μ := by
-  calc a ^ b ≤ ((2 : Cardinal.{u}) ^ μ) ^ b := power_le_power_right ha
-    _ ≤ ((2 : Cardinal.{u}) ^ μ) ^ μ := power_le_power_left (two_power_ne_zero μ) hb
-    _ = (2 : Cardinal.{u}) ^ μ := two_power_power_self hμ
+end TreeConstruction
 
-private lemma exists_option_surj {β δ : Type u} (h : #β ≤ #δ) :
-    ∃ e : δ → Option β, ∀ b : β, ∃ d : δ, e d = some b := by
-  classical
-  obtain ⟨f⟩ := h
-  refine ⟨fun d => if hd : ∃ b : β, f b = d then some (Classical.choose hd) else none, fun b => ?_⟩
-  refine ⟨f b, ?_⟩
-  have hd : ∃ b' : β, f b' = f b := ⟨b, rfl⟩
-  simp only [hd, ↓reduceDIte]
-  exact congrArg some (f.injective (Classical.choose_spec hd))
-
-private lemma erdos_rado_base {κ : Cardinal.{u}} (hκ : ℵ₀ ≤ κ)
-    {α γ : Type u} (hα : κ < #α) (hγ : #γ ≤ κ) (c : Finset α → γ) :
-    ∃ (i : γ) (H : Set α), κ < #H ∧
-      ∀ s : Finset α, s.card = 1 → (↑s : Set α) ⊆ H → c s = i := by
-  let φ : α → γ := fun x => c {x}
-  have h_exists : ∃ i : γ, κ < #(φ ⁻¹' {i} : Set α) := by
+/-- **Erdős-Rado Theorem** (`(2^κ)^+ → (κ^+)^2_κ`): For any infinite cardinal `κ`,
+if `#C ≤ κ` and `2^κ < #V`, then any coloring `c : Sym2 V → C` admits a monochromatic
+subset `H : Set V` of cardinality `> κ`. -/
+theorem erdos_rado {V C : Type u} {κ : Cardinal.{u}} (hκ : aleph0 ≤ κ)
+    (hV : (2 : Cardinal.{u}) ^ κ < #V) (hC : #C ≤ κ) (c : Sym2 V → C) :
+    ∃ (H : Set V) (γ : C), κ < #H ∧ IsMonochromatic c H γ := by
+  let θ := (Order.succ κ).ord
+  have hT_lt : #(treeRange c θ) < #V := lt_of_le_of_lt (mk_treeRange_le c hκ hC) hV
+  have hz_ex : ∃ z : V, z ∉ treeRange c θ := by
     by_contra h_all
     push Not at h_all
-    have huniv : (Set.univ : Set α) = ⋃ i : γ, φ ⁻¹' {i} := by
-      ext x
-      simp
-    have hle : #α ≤ κ := by
-      calc #α = #(Set.univ : Set α) := (mk_univ (α := α)).symm
-        _ = #(⋃ i : γ, φ ⁻¹' {i}) := by rw [huniv]
-        _ ≤ #γ * ⨆ i : γ, #(φ ⁻¹' {i} : Set α) := mk_iUnion_le _
-        _ ≤ κ * κ := mul_le_mul' hγ (ciSup_le' h_all)
-        _ = κ := mul_eq_self hκ
-    exact not_lt_of_ge hle hα
-  obtain ⟨i, hi⟩ := h_exists
-  refine ⟨i, φ ⁻¹' {i}, hi, fun s hcard hsub => ?_⟩
-  obtain ⟨x, rfl⟩ := Finset.card_eq_one.mp hcard
-  have hx : x ∈ φ ⁻¹' {i} := hsub (by simp)
-  simpa [φ] using hx
+    have h_univ : treeRange c θ = Set.univ := Set.eq_univ_iff_forall.mpr h_all
+    have h_eq : #(treeRange c θ) = #V := by rw [h_univ, Cardinal.mk_univ]
+    exact hT_lt.ne h_eq
+  rcases hz_ex with ⟨z, hz⟩
+  have : Nonempty C := by
+    by_contra hC_empty
+    rw [not_nonempty_iff] at hC_empty
+    have hV_empty : IsEmpty V := ⟨fun v => hC_empty.false (c s(v, v))⟩
+    have hV0 : #V = 0 := Cardinal.mk_eq_zero V
+    rw [hV0] at hV
+    exact not_lt_of_ge bot_le hV
+  let branchColor : Ordinal.{u} → C :=
+    WellFounded.fix Ordinal.lt_wf fun α rec =>
+      let g : Branch C α := fun ⟨β, hβ⟩ => rec β hβ
+      if h : ∃ x : V, treeNode c α g = some x then c s(h.choose, z)
+      else Classical.arbitrary C
+  let branchAt (α : Ordinal.{u}) : Branch C α := fun ⟨β, _⟩ => branchColor β
+  have h_branch : ∀ α : Ordinal.{u}, α < θ →
+      ∃ x : V, treeNode c α (branchAt α) = some x ∧ c s(x, z) = branchColor α := by
+    intro α
+    induction α using Ordinal.lt_wf.induction with
+    | ind α ih =>
+      intro hα
+      have hne : { v : V | ∀ (β : Ordinal.{u}) (hβ : β < α) (y : V),
+          treeNode c β (restrictBranch hβ (branchAt α)) = some y →
+          v ≠ y ∧ c s(y, v) = branchAt α ⟨β, hβ⟩ }.Nonempty := by
+        refine ⟨z, fun β hβ y hy => ?_⟩
+        have h_restr : restrictBranch hβ (branchAt α) = branchAt β := rfl
+        rw [h_restr] at hy
+        obtain ⟨y', hy', hcol⟩ := ih β hβ (hβ.trans hα)
+        have hy_eq : y' = y := Option.some.inj (hy'.symm.trans hy)
+        subst hy_eq
+        refine ⟨?_, hcol⟩
+        intro hzy
+        apply hz
+        rw [hzy]
+        exact ⟨⟨β, hβ.trans hα⟩, branchAt β, hy'⟩
+      obtain ⟨x, hx⟩ := treeNode_eq_some_of_nonempty c hne
+      refine ⟨x, hx, ?_⟩
+      have hfix : branchColor α =
+          let g : Branch C α := fun ⟨β, hβ⟩ => branchColor β
+          if h : ∃ x : V, treeNode c α g = some x then c s(h.choose, z)
+          else Classical.arbitrary C :=
+        WellFounded.fix_eq Ordinal.lt_wf _ α
+      rw [hfix]
+      dsimp only
+      have hex : ∃ x' : V, treeNode c α (branchAt α) = some x' := ⟨x, hx⟩
+      split_ifs with h_non
+      · have hx_eq : h_non.choose = x := Option.some.inj (h_non.choose_spec.symm.trans hx)
+        rw [hx_eq]
+      · exact absurd hex h_non
+  let xSeq : Set.Iio θ → V := fun α => (h_branch α.1 α.2).choose
+  have hxSeq_spec : ∀ α : Set.Iio θ,
+      treeNode c α.1 (branchAt α.1) = some (xSeq α) ∧ c s(xSeq α, z) = branchColor α.1 :=
+    fun α => (h_branch α.1 α.2).choose_spec
+  have hxSeq_rel : ∀ α β : Set.Iio θ, β.1 < α.1 →
+      xSeq α ≠ xSeq β ∧ c s(xSeq β, xSeq α) = branchColor β.1 := by
+    intro α β hβα
+    have hsp := treeNode_spec c (hxSeq_spec α).1 β.1 hβα (xSeq β)
+    have h_restr : restrictBranch hβα (branchAt α.1) = branchAt β.1 := rfl
+    rw [h_restr] at hsp
+    exact hsp (hxSeq_spec β).1
+  have hxSeq_inj : Function.Injective xSeq := by
+    intro α β heq
+    rcases lt_trichotomy α.1 β.1 with hlt | heq' | hgt
+    · exact absurd heq.symm (hxSeq_rel β α hlt).1
+    · exact Subtype.ext heq'
+    · exact absurd heq (hxSeq_rel α β hgt).1
+  -- Infinite pigeonhole principle on `fun α : Set.Iio θ => branchColor α.1`
+  have hpigeon : ∃ γ : C, Cardinal.lift.{u + 1, u} κ < #{ α : Set.Iio θ | branchColor α.1 = γ } := by
+    by_contra hno
+    push Not at hno
+    have h_sum_le : #(Set.Iio θ) ≤ Cardinal.lift.{u + 1, u} κ := by
+      let fib : Set.Iio θ → Σ γ : C, { α : Set.Iio θ // branchColor α.1 = γ } :=
+        fun α => ⟨branchColor α.1, α, rfl⟩
+      have hfib_inj : Function.Injective fib := by
+        intro α₁ α₂ heq
+        exact congrArg (fun p : (Σ γ : C, { α : Set.Iio θ // branchColor α.1 = γ }) => p.2.1) heq
+      have h1 := Cardinal.mk_le_of_injective hfib_inj
+      rw [Cardinal.mk_sigma] at h1
+      have h2 : (Cardinal.sum fun γ : C => #{ α : Set.Iio θ // branchColor α.1 = γ }) ≤
+          Cardinal.sum fun _ : C => Cardinal.lift.{u + 1, u} κ :=
+        Cardinal.sum_le_sum _ _ fun γ => hno γ
+      rw [Cardinal.sum_const] at h2
+      simp only [Cardinal.lift_lift] at h2
+      have h3 : Cardinal.lift.{u + 1, u} #C * Cardinal.lift.{u + 1, u} κ ≤
+          Cardinal.lift.{u + 1, u} κ := by
+        rw [← Cardinal.lift_mul]
+        refine Cardinal.lift_le.mpr ?_
+        calc #C * κ ≤ κ * κ := by gcongr
+          _ = κ := by rw [Cardinal.mul_eq_max hκ hκ, max_self]
+      exact h1.trans (h2.trans h3)
+    rw [Ordinal.cardinalMk_Iio, Cardinal.card_ord] at h_sum_le
+    have hlt := Cardinal.lift_le.mp h_sum_le
+    exact (Order.lt_succ κ).not_ge hlt
+  rcases hpigeon with ⟨γ, hγ⟩
+  let F : Set (Set.Iio θ) := { α : Set.Iio θ | branchColor α.1 = γ }
+  let H : Set V := xSeq '' F
+  refine ⟨H, γ, ?_, ?_⟩
+  · have hm := Cardinal.mk_image_eq_lift xSeq F hxSeq_inj
+    have hγ' := Cardinal.lift_lt.{u + 1, u}.mpr hγ
+    rw [Cardinal.lift_lift, ← hm] at hγ'
+    exact Cardinal.lift_lt.mp hγ'
+  · rintro u ⟨α, hαF, rfl⟩ v ⟨β, hβF, rfl⟩ huv
+    have hne : α.1 ≠ β.1 := fun h => huv (congrArg xSeq (Subtype.ext h))
+    rcases lt_or_gt_of_ne hne with hαβ | hβα
+    · have hcol := (hxSeq_rel β α hαβ).2
+      exact hcol.trans hαF
+    · have hcol := (hxSeq_rel α β hβα).2
+      rw [Sym2.eq_swap]
+      exact hcol.trans hβF
 
-/-- The closure-ramification step for the Erdős–Rado theorem: given a coloring `c : Finset α → γ`
-with `#γ ≤ μ < 2 ^ μ < #α` (`ℵ₀ ≤ μ`), produces a well-ordered end-homogeneous subset of
-cardinality `Order.succ μ` (hence `> μ`). -/
-private lemma erdos_rado_step {μ : Cardinal.{u}} (hμ : ℵ₀ ≤ μ) (n : ℕ)
-    {α γ : Type u} [DecidableEq α] (hα : 2 ^ μ < #α) (hγ : #γ ≤ μ) (c : Finset α → γ) :
-    ∃ (ι : Type u) (_ : LinearOrder ι) (_ : WellFoundedLT ι) (x : ι → α) (z : α),
-      μ < #ι ∧ Function.Injective x ∧
-      ∀ (i : ι) (s : Finset ι), s.card = n + 1 → (∀ j ∈ s, j < i) →
-        c (insert (x i) (s.image x)) = c (insert z (s.image x)) := by
-  classical
-  let ι : Type u := (Order.succ μ).out
-  have hι_card : #ι = Order.succ μ := mk_out _
-  obtain ⟨hLO, hWF, hord⟩ := Cardinal.exists_ord_eq_type_lt ι
-  let _ : LinearOrder ι := hLO
-  let _ : WellFoundedLT ι := hWF
-  have hIio_le : ∀ i : ι, #(Set.Iio i) ≤ μ := by
-    intro i
-    have hlt : #(Set.Iio i) < #ι := by
-      have h1 := Cardinal.card_typein_lt (r := (· < ·)) i hord
-      rw [Ordinal.card_typein] at h1
-      exact h1
-    rw [hι_card] at hlt
-    exact Order.lt_succ_iff.mp hlt
-  let Matches (prev : Set α) (e : μ.out → Option prev)
-      (f : (Fin (n + 1) → μ.out) → γ) (a : α) : Prop :=
-    ∀ (t : Fin (n + 1) → μ.out) (v : Fin (n + 1) → prev),
-      (∀ m, e (t m) = some (v m)) →
-      c (insert a (Finset.univ.image fun m => (v m).1)) = f t
-  let wit (prev : Set α)
-      (p : (μ.out → Option prev) × ((Fin (n + 1) → μ.out) → γ)) : Set α :=
-    if h : ∃ a : α, a ∉ prev ∧ Matches prev p.1 p.2 a
-    then {Classical.choose h}
-    else ∅
-  let stepSet (prev : Set α) : Set α :=
-    prev ∪ ⋃ p : (μ.out → Option prev) × ((Fin (n + 1) → μ.out) → γ), wit prev p
-  have hstep_card : ∀ prev : Set α, #prev ≤ 2 ^ μ → #(stepSet prev) ≤ 2 ^ μ := by
-    intro prev hprev
-    have hopt : #(Option prev) ≤ 2 ^ μ := by
-      rw [mk_option]
-      calc #prev + 1 ≤ 2 ^ μ + 2 ^ μ :=
-            add_le_add hprev (one_le_aleph0.trans (hμ.trans (Cardinal.cantor μ).le))
-        _ = 2 ^ μ := two_power_add_two_power hμ
-    have he_card : #(μ.out → Option prev) ≤ 2 ^ μ := by
-      rw [mk_arrow, lift_id, lift_id, mk_out]
-      exact power_le_two_power hμ hopt le_rfl
-    have hfin_card : #(Fin (n + 1) → μ.out) ≤ μ := by
-      rw [mk_arrow, mk_out, mk_fintype, Fintype.card_fin, lift_uzero, lift_natCast]
-      exact power_nat_le_self hμ (n + 1)
-    have hf_card : #((Fin (n + 1) → μ.out) → γ) ≤ 2 ^ μ := by
-      rw [mk_arrow, lift_id, lift_id]
-      exact power_le_two_power hμ (hγ.trans (Cardinal.cantor μ).le) hfin_card
-    have hp_card : #((μ.out → Option prev) × ((Fin (n + 1) → μ.out) → γ)) ≤ 2 ^ μ := by
-      rw [mk_prod, lift_id, lift_id]
-      calc #(μ.out → Option prev) * #((Fin (n + 1) → μ.out) → γ)
-          ≤ 2 ^ μ * 2 ^ μ := mul_le_mul' he_card hf_card
-        _ = 2 ^ μ := two_power_mul_two_power hμ
-    have hwit_le : ∀ p, #(wit prev p) ≤ 1 := by
-      intro p
-      dsimp only [wit]
-      split_ifs
-      · simp
-      · simp
-    have hunion_card :
-        #(⋃ p : (μ.out → Option prev) × ((Fin (n + 1) → μ.out) → γ), wit prev p) ≤ 2 ^ μ := by
-      calc _ ≤ #((μ.out → Option prev) × ((Fin (n + 1) → μ.out) → γ)) *
-              ⨆ p, #(wit prev p) := mk_iUnion_le _
-        _ ≤ 2 ^ μ * 1 := mul_le_mul' hp_card (ciSup_le' hwit_le)
-        _ = 2 ^ μ := mul_one _
-    calc #(stepSet prev)
-        ≤ #prev + #(⋃ p, wit prev p) := mk_union_le _ _
-      _ ≤ 2 ^ μ + 2 ^ μ := add_le_add hprev hunion_card
-      _ = 2 ^ μ := two_power_add_two_power hμ
-  let M : ι → Set α :=
-    wellFounded_lt.fix fun i rec => stepSet (⋃ j : Set.Iio i, rec j.1 j.2)
-  have hM_eq : ∀ i : ι, M i = stepSet (⋃ j : Set.Iio i, M j.1) := fun i =>
-    wellFounded_lt.fix_eq _ i
-  have hM_card : ∀ i : ι, #(M i) ≤ 2 ^ μ := by
-    intro i
-    refine WellFounded.induction wellFounded_lt (C := fun j => #(M j) ≤ 2 ^ μ) i fun i ih => ?_
-    rw [hM_eq i]
-    apply hstep_card
-    calc #(⋃ j : Set.Iio i, M j.1)
-        ≤ #(Set.Iio i) * ⨆ j : Set.Iio i, #(M j.1) := mk_iUnion_le _
-      _ ≤ μ * 2 ^ μ := mul_le_mul' (hIio_le i) (ciSup_le' fun j => ih j.1 j.2)
-      _ ≤ 2 ^ μ * 2 ^ μ := mul_le_mul' (Cardinal.cantor μ).le le_rfl
-      _ = 2 ^ μ := two_power_mul_two_power hμ
-  have hU_card : #(⋃ i : ι, M i) ≤ 2 ^ μ := by
-    calc #(⋃ i : ι, M i)
-        ≤ #ι * ⨆ i : ι, #(M i) := mk_iUnion_le _
-      _ ≤ Order.succ μ * 2 ^ μ := by
-          rw [hι_card]
-          exact mul_le_mul' le_rfl (ciSup_le' hM_card)
-      _ ≤ 2 ^ μ * 2 ^ μ :=
-          mul_le_mul' (Order.succ_le_of_lt (Cardinal.cantor μ)) le_rfl
-      _ = 2 ^ μ := two_power_mul_two_power hμ
-  have hz_exists : ∃ z : α, z ∉ ⋃ i : ι, M i := by
-    by_contra h_all
-    push Not at h_all
-    have huniv : (⋃ i : ι, M i) = Set.univ := Set.eq_univ_of_forall h_all
-    have hle : #α ≤ 2 ^ μ := by
-      rw [← mk_univ (α := α), ← huniv]
-      exact hU_card
-    exact not_lt_of_ge hle hα
-  obtain ⟨z, hz⟩ := hz_exists
-  let recPair : ∀ i : ι,
-      { a : α // a ∈ M i ∧ a ∉ ⋃ j : Set.Iio i, M j.1 } :=
-    wellFounded_lt.fix fun i rec =>
-      let prev : Set α := ⋃ j : Set.Iio i, M j.1
-      have hle_out : #(Set.Iio i) ≤ #μ.out := by
-        rw [mk_out]
-        exact hIio_le i
-      let e₀ : μ.out → Option (Set.Iio i) := Classical.choose (exists_option_surj hle_out)
-      let e : μ.out → Option prev := fun k =>
-        (e₀ k).map fun j => ⟨(rec j.1 j.2).1, Set.mem_iUnion.mpr ⟨j, (rec j.1 j.2).2.1⟩⟩
-      let f : (Fin (n + 1) → μ.out) → γ := fun t =>
-        c (insert z (Finset.univ.image fun m =>
-          match e (t m) with
-          | some v => v.1
-          | none => z))
-      have hz_not_prev : z ∉ prev := fun h => by
-        obtain ⟨j, hj⟩ := Set.mem_iUnion.mp h
-        exact hz (Set.mem_iUnion.mpr ⟨j.1, hj⟩)
-      have hz_match : Matches prev e f z := by
-        intro t v hv
-        dsimp only [f]
-        congr 2
-        ext m
-        simp [hv]
-      have hex : ∃ a : α, a ∉ prev ∧ Matches prev e f a := ⟨z, hz_not_prev, hz_match⟩
-      let a := Classical.choose hex
-      have ha_spec := Classical.choose_spec hex
-      have ha_mem : a ∈ M i := by
-        rw [hM_eq i]
-        refine Set.mem_union_right _ (Set.mem_iUnion.mpr ⟨(e, f), ?_⟩)
-        dsimp only [wit]
-        split_ifs with h'
-        · rfl
-        · exact (h' hex).elim
-      ⟨a, ha_mem, ha_spec.1⟩
-  let x : ι → α := fun i => (recPair i).1
-  have hx_mem : ∀ i : ι, x i ∈ M i := fun i => (recPair i).2.1
-  have hx_not_prev : ∀ i : ι, x i ∉ ⋃ j : Set.Iio i, M j.1 := fun i => (recPair i).2.2
-  have hx_inj : Function.Injective x := by
-    intro i j hij
-    rcases lt_trichotomy i j with hlt | heq | hgt
-    · exfalso
-      apply hx_not_prev j
-      rw [← hij]
-      exact Set.mem_iUnion.mpr ⟨⟨i, hlt⟩, hx_mem i⟩
-    · exact heq
-    · exfalso
-      apply hx_not_prev i
-      rw [hij]
-      exact Set.mem_iUnion.mpr ⟨⟨j, hgt⟩, hx_mem j⟩
-  have hx_hom : ∀ (i : ι) (s : Finset ι), s.card = n + 1 → (∀ j ∈ s, j < i) →
-      c (insert (x i) (s.image x)) = c (insert z (s.image x)) := by
-    intro i s hcard hs_lt
-    have hrec_eq : recPair i =
-        let prev : Set α := ⋃ j : Set.Iio i, M j.1
-        have hle_out : #(Set.Iio i) ≤ #μ.out := by
-          rw [mk_out]
-          exact hIio_le i
-        let e₀ : μ.out → Option (Set.Iio i) := Classical.choose (exists_option_surj hle_out)
-        let e : μ.out → Option prev := fun k =>
-          (e₀ k).map fun j => ⟨(recPair j.1).1, Set.mem_iUnion.mpr ⟨j, (recPair j.1).2.1⟩⟩
-        let f : (Fin (n + 1) → μ.out) → γ := fun t =>
-          c (insert z (Finset.univ.image fun m =>
-            match e (t m) with
-            | some v => v.1
-            | none => z))
-        have hz_not_prev : z ∉ prev := fun h => by
-          obtain ⟨j, hj⟩ := Set.mem_iUnion.mp h
-          exact hz (Set.mem_iUnion.mpr ⟨j.1, hj⟩)
-        have hz_match : Matches prev e f z := by
-          intro t v hv
-          dsimp only [f]
-          congr 2
-          ext m
-          simp [hv]
-        have hex : ∃ a : α, a ∉ prev ∧ Matches prev e f a := ⟨z, hz_not_prev, hz_match⟩
-        ⟨Classical.choose hex, by
-          rw [hM_eq i]
-          refine Set.mem_union_right _ (Set.mem_iUnion.mpr ⟨(e, f), ?_⟩)
-          dsimp only [wit]
-          split_ifs with h'
-          · rfl
-          · exact (h' hex).elim, (Classical.choose_spec hex).1⟩ :=
-      wellFounded_lt.fix_eq _ i
-    set prev : Set α := ⋃ j : Set.Iio i, M j.1
-    have hle_out : #(Set.Iio i) ≤ #μ.out := by
-      rw [mk_out]
-      exact hIio_le i
-    set e₀ : μ.out → Option (Set.Iio i) := Classical.choose (exists_option_surj hle_out)
-    have he₀_surj : ∀ j : Set.Iio i, ∃ k : μ.out, e₀ k = some j :=
-      Classical.choose_spec (exists_option_surj hle_out)
-    set e : μ.out → Option prev := fun k =>
-      (e₀ k).map fun j => ⟨x j.1, Set.mem_iUnion.mpr ⟨j, hx_mem j.1⟩⟩
-    set f : (Fin (n + 1) → μ.out) → γ := fun t =>
-      c (insert z (Finset.univ.image fun m =>
-        match e (t m) with
-        | some v => v.1
-        | none => z))
-    have hz_not_prev : z ∉ prev := fun h => by
-      obtain ⟨j, hj⟩ := Set.mem_iUnion.mp h
-      exact hz (Set.mem_iUnion.mpr ⟨j.1, hj⟩)
-    have hz_match : Matches prev e f z := by
-      intro t v hv
-      dsimp only [f]
-      congr 2
-      ext m
-      simp [hv]
-    have hex : ∃ a : α, a ∉ prev ∧ Matches prev e f a := ⟨z, hz_not_prev, hz_match⟩
-    have hxi_eq : x i = Classical.choose hex := congrArg Subtype.val hrec_eq
-    have hxi_match : Matches prev e f (x i) := by
-      rw [hxi_eq]
-      exact (Classical.choose_spec hex).2
-    let eqv : s ≃ Fin (n + 1) := s.equivFinOfCardEq hcard
-    let u : Fin (n + 1) → Set.Iio i := fun m => ⟨(eqv.symm m).1, hs_lt _ (eqv.symm m).2⟩
-    let t : Fin (n + 1) → μ.out := fun m => Classical.choose (he₀_surj (u m))
-    let v : Fin (n + 1) → prev := fun m => ⟨x (u m).1, Set.mem_iUnion.mpr ⟨u m, hx_mem (u m).1⟩⟩
-    have hv : ∀ m, e (t m) = some (v m) := by
-      intro m
-      dsimp only [e, t, v]
-      rw [Classical.choose_spec (he₀_surj (u m))]
-      rfl
-    have himg : (Finset.univ.image fun m => (v m).1) = s.image x := by
-      ext y
-      simp only [Finset.mem_image, Finset.mem_univ, true_and]
-      constructor
-      · rintro ⟨m, rfl⟩
-        exact ⟨(eqv.symm m).1, (eqv.symm m).2, rfl⟩
-      · rintro ⟨j, hj, rfl⟩
-        refine ⟨eqv ⟨j, hj⟩, ?_⟩
-        simp [v, u]
-    have h1 := hxi_match t v hv
-    have h2 := hz_match t v hv
-    rw [himg] at h1 h2
-    exact h1.trans h2.symm
-  refine ⟨ι, hLO, hWF, x, z, ?_, hx_inj, hx_hom⟩
-  rw [hι_card]
-  exact Order.lt_succ μ
+/-- Equivalent `(2^κ)^+ → (κ^+)^2_κ` formulation using `Order.succ`. -/
+theorem erdos_rado_succ {V C : Type u} {κ : Cardinal.{u}} (hκ : aleph0 ≤ κ)
+    (hV : Order.succ ((2 : Cardinal.{u}) ^ κ) ≤ #V) (hC : #C ≤ κ) (c : Sym2 V → C) :
+    ∃ (H : Set V) (γ : C), Order.succ κ ≤ #H ∧ IsMonochromatic c H γ := by
+  have hV' : (2 : Cardinal.{u}) ^ κ < #V := Order.succ_le_iff.mp hV
+  obtain ⟨H, γ, hH, hmono⟩ := erdos_rado hκ hV' hC c
+  exact ⟨H, γ, Order.succ_le_of_lt hH, hmono⟩
 
-/-- **The Erdős–Rado theorem** (general `(r + 1)`-tuples form):
-for any natural number `r`, infinite cardinal `κ`, type `α` with `iterExp r κ < #α`,
-color type `γ` with `#γ ≤ κ`, and coloring `c : Finset α → γ`, there exist a color `i : γ`
-and a subset `H : Set α` with `κ < #H` such that `c s = i` for every `(r + 1)`-element
-subset `s ⊆ H`. -/
-theorem erdos_rado_finset (r : ℕ) {κ : Cardinal.{u}} (hκ : ℵ₀ ≤ κ)
-    {α γ : Type u} (hα : iterExp r κ < #α) (hγ : #γ ≤ κ) (c : Finset α → γ) :
-    ∃ (i : γ) (H : Set α), κ < #H ∧
-      ∀ s : Finset α, s.card = r + 1 → (↑s : Set α) ⊆ H → c s = i := by
-  induction r generalizing α with
-  | zero =>
-    exact erdos_rado_base hκ hα hγ c
-  | succ r ih =>
-    classical
-    have hμ : ℵ₀ ≤ iterExp r κ := aleph0_le_iterExp r hκ
-    have hγ_le : #γ ≤ iterExp r κ := hγ.trans (le_iterExp r κ)
-    obtain ⟨ι, hLO, hWF, x, z, hι_gt, hx_inj, hx_hom⟩ :=
-      erdos_rado_step hμ r hα hγ_le c
-    let _ : LinearOrder ι := hLO
-    let _ : WellFoundedLT ι := hWF
-    let c' : Finset ι → γ := fun s => c (insert z (s.image x))
-    obtain ⟨col, H₀, hH₀_card, hH₀_hom⟩ := ih hι_gt c'
-    refine ⟨col, x '' H₀, ?_, ?_⟩
-    · rw [Cardinal.mk_image_eq hx_inj]
-      exact hH₀_card
-    · intro T hT_card hT_sub
-      have hT_mem : ∀ y ∈ T, ∃ j ∈ H₀, x j = y := fun y hy => hT_sub hy
-      let S : Finset ι := T.attach.image fun y => Classical.choose (hT_mem y.1 y.2)
-      have hS_sub : (↑S : Set ι) ⊆ H₀ := by
-        intro j hj
-        simp only [Finset.mem_coe, S, Finset.mem_image, Finset.mem_attach, true_and,
-          Subtype.exists] at hj
-        obtain ⟨y, hy, rfl⟩ := hj
-        exact (Classical.choose_spec (hT_mem y hy)).1
-      have hS_image : S.image x = T := by
-        ext y
-        simp only [Finset.mem_image, S, Finset.mem_attach, true_and, Subtype.exists]
-        constructor
-        · rintro ⟨_, ⟨y', hy', rfl⟩, rfl⟩
-          rw [(Classical.choose_spec (hT_mem y' hy')).2]
-          exact hy'
-        · intro hy
-          exact ⟨Classical.choose (hT_mem y hy), ⟨y, hy, rfl⟩,
-            (Classical.choose_spec (hT_mem y hy)).2⟩
-      have hS_card : S.card = r + 2 := by
-        rw [← Finset.card_image_of_injective S hx_inj, hS_image, hT_card]
-      have hS_ne : S.Nonempty := Finset.card_pos.mp (by omega)
-      let m : ι := S.max' hS_ne
-      have hm_mem : m ∈ S := Finset.max'_mem S hS_ne
-      let S' : Finset ι := S.erase m
-      have hS'_card : S'.card = r + 1 := by
-        rw [Finset.card_erase_of_mem hm_mem, hS_card]
-        omega
-      have hS'_lt : ∀ j ∈ S', j < m := by
-        intro j hj
-        have hne : j ≠ m := Finset.ne_of_mem_erase hj
-        have hle : j ≤ m := Finset.le_max' S j (Finset.mem_of_mem_erase hj)
-        exact lt_of_le_of_ne hle hne
-      have hS'_sub : (↑S' : Set ι) ⊆ H₀ := by
-        intro j hj
-        exact hS_sub (Finset.mem_of_mem_erase hj)
-      have hT_eq : T = insert (x m) (S'.image x) := by
-        rw [← hS_image, ← Finset.image_insert, Finset.insert_erase hm_mem]
-      rw [hT_eq, hx_hom m S' hS'_card hS'_lt]
-      exact hH₀_hom S' hS'_card hS'_sub
-
-/-- **The Erdős–Rado theorem (pairs case, `(2 ^ κ)^+ → (κ^+)^2_κ`)**:
-for any infinite cardinal `κ`, type `α` with `2 ^ κ < #α`, color type `γ` with `#γ ≤ κ`,
-and symmetric coloring `c : α → α → γ`, there exist a color `i : γ` and a subset `H : Set α`
-with `κ < #H` such that `c x y = i` for all distinct `x, y ∈ H`. -/
-theorem erdos_rado_pairs {κ : Cardinal.{u}} (hκ : ℵ₀ ≤ κ)
-    {α γ : Type u} (hα : 2 ^ κ < #α) (hγ : #γ ≤ κ)
-    (c : α → α → γ) (hc : ∀ x y, c x y = c y x) :
-    ∃ (i : γ) (H : Set α), κ < #H ∧
-      ∀ x ∈ H, ∀ y ∈ H, x ≠ y → c x y = i := by
-  classical
-  by_cases hγ_ne : Nonempty γ
-  · let default : γ := Classical.arbitrary γ
-    let c' : Finset α → γ := fun s =>
-      if h : ∃ p : α × α, p.1 ≠ p.2 ∧ s = {p.1, p.2}
-      then c (Classical.choose h).1 (Classical.choose h).2
-      else default
-    have hα' : iterExp 1 κ < #α := by simpa [iterExp] using hα
-    obtain ⟨i, H, hH_card, hH_hom⟩ := erdos_rado_finset 1 hκ hα' hγ c'
-    refine ⟨i, H, hH_card, fun x hx y hy hxy => ?_⟩
-    have hcard : ({x, y} : Finset α).card = 2 := Finset.card_pair hxy
-    have hsub : (↑({x, y} : Finset α) : Set α) ⊆ H := by
-      intro z hz
-      simp only [Finset.coe_insert, Finset.coe_singleton, Set.mem_insert_iff,
-        Set.mem_singleton_iff] at hz
-      rcases hz with rfl | rfl <;> assumption
-    have hhom := hH_hom {x, y} hcard hsub
-    have hex : ∃ p : α × α, p.1 ≠ p.2 ∧ ({x, y} : Finset α) = {p.1, p.2} := ⟨(x, y), hxy, rfl⟩
-    simp only [c', hex, ↓reduceDIte] at hhom
-    let a := (Classical.choose hex).1
-    let b := (Classical.choose hex).2
-    have hhom' : c a b = i := hhom
-    have hne' : a ≠ b := (Classical.choose_spec hex).1
-    have heq' : ({x, y} : Finset α) = {a, b} := (Classical.choose_spec hex).2
-    have ha : a ∈ ({x, y} : Finset α) := by rw [heq']; simp
-    have hb : b ∈ ({x, y} : Finset α) := by rw [heq']; simp
-    simp only [Finset.mem_insert, Finset.mem_singleton] at ha hb
-    rcases ha with h1 | h1 <;> rcases hb with h2 | h2
-    · exact (hne' (h1.trans h2.symm)).elim
-    · rw [h1, h2] at hhom'; exact hhom'
-    · rw [h1, h2, hc] at hhom'; exact hhom'
-    · exact (hne' (h1.trans h2.symm)).elim
-  · exfalso
-    have hα_ne : Nonempty α := by
-      rw [← Cardinal.mk_ne_zero_iff]
-      exact ((by exact zero_le : (0 : Cardinal.{u}) ≤ 2 ^ κ).trans_lt hα).ne'
-    have x := Classical.arbitrary α
-    exact hγ_ne ⟨c x x⟩
-
-/-- **The Erdős–Rado theorem (unordered pairs `Sym2` form)**:
-for any infinite cardinal `κ`, type `α` with `2 ^ κ < #α`, color type `γ` with `#γ ≤ κ`,
-and coloring `c : Sym2 α → γ`, there exist a color `i : γ` and a subset `H : Set α` with
-`κ < #H` such that `c s(x, y) = i` for all distinct `x, y ∈ H`. -/
-theorem erdos_rado_sym2 {κ : Cardinal.{u}} (hκ : ℵ₀ ≤ κ)
-    {α γ : Type u} (hα : 2 ^ κ < #α) (hγ : #γ ≤ κ) (c : Sym2 α → γ) :
-    ∃ (i : γ) (H : Set α), κ < #H ∧
-      ∀ x ∈ H, ∀ y ∈ H, x ≠ y → c s(x, y) = i :=
-  erdos_rado_pairs hκ hα hγ (fun x y => c s(x, y)) (fun x y => by rw [Sym2.eq_swap])
-
-/-- **Graph-theoretic Erdős–Rado theorem**: every simple graph on a type `α` with `2 ^ κ < #α`
-(for infinite `κ`) contains either a clique or an independent set of cardinality `> κ`. -/
-theorem erdos_rado_graph {κ : Cardinal.{u}} (hκ : ℵ₀ ≤ κ)
-    {α : Type u} (hα : 2 ^ κ < #α) (G : SimpleGraph α) :
-    ∃ H : Set α, κ < #H ∧ (G.IsClique H ∨ G.IsIndepSet H) := by
-  classical
-  have hbool : #(ULift.{u} Bool) ≤ κ := by
-    rw [mk_uLift, mk_fintype, Fintype.card_bool, lift_natCast]
-    exact (natCast_lt_aleph0 (n := 2)).le.trans hκ
-  let c : α → α → ULift.{u} Bool := fun x y => ULift.up (decide (G.Adj x y))
-  have hc : ∀ x y, c x y = c y x := fun x y => by
-    simp only [c, ULift.up.injEq, decide_eq_decide]
-    exact G.adj_comm x y
-  obtain ⟨⟨b⟩, H, hH_card, hH_hom⟩ := erdos_rado_pairs hκ hα hbool c hc
-  refine ⟨H, hH_card, ?_⟩
-  cases b with
-  | true =>
-    left
-    intro x hx y hy hxy
-    have := hH_hom x hx y hy hxy
-    simpa [c] using this
-  | false =>
-    right
-    intro x hx y hy hxy
-    have := hH_hom x hx y hy hxy
-    simpa [c] using this
-
-/-- **Continuum specialization of the Erdős–Rado theorem (`𝔠⁺ → (ℵ₁)²_{ℵ₀}`)**:
-for any countable coloring of pairs from a type of cardinality strictly greater than the continuum
-`𝔠 = 2 ^ ℵ₀`, there exists an uncountable monochromatic subset. -/
-theorem erdos_rado_continuum {α γ : Type u} (hα : Cardinal.continuum < #α)
-    (hγ : #γ ≤ ℵ₀) (c : α → α → γ) (hc : ∀ x y, c x y = c y x) :
-    ∃ (i : γ) (H : Set α), ℵ₀ < #H ∧
-      ∀ x ∈ H, ∀ y ∈ H, x ≠ y → c x y = i := by
-  rw [Cardinal.continuum] at hα
-  exact erdos_rado_pairs le_rfl hα hγ c hc
+/-- Symmetric binary function formulation of the Erdős-Rado theorem: for any symmetric
+coloring `f : V → V → C` with `#C ≤ κ`, `ℵ₀ ≤ κ`, and `2^κ < #V`, there exists `H : Set V`
+with `κ < #H` and `γ : C` such that `f x y = γ` for all distinct `x, y ∈ H`. -/
+theorem erdos_rado_symm {V C : Type u} {κ : Cardinal.{u}} (hκ : aleph0 ≤ κ)
+    (hV : (2 : Cardinal.{u}) ^ κ < #V) (hC : #C ≤ κ) (f : V → V → C)
+    (hf : ∀ x y, f x y = f y x) :
+    ∃ (H : Set V) (γ : C), κ < #H ∧ ∀ x ∈ H, ∀ y ∈ H, x ≠ y → f x y = γ := by
+  let c : Sym2 V → C := Sym2.lift ⟨f, hf⟩
+  obtain ⟨H, γ, hH, hmono⟩ := erdos_rado hκ hV hC c
+  exact ⟨H, γ, hH, fun x hx y hy hxy => hmono x hx y hy hxy⟩
 
 end ErdosRado
-
-end
